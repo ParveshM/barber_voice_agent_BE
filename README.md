@@ -49,6 +49,35 @@ uv run ruff format .           # format (use --check to only verify)
 uv run pytest                  # tests
 ```
 
+## Contributing
+
+### Pre-commit hooks (once per clone)
+
+```
+uv run pre-commit install           # run checks automatically on every `git commit`
+uv run pre-commit run --all-files   # run them by hand on the whole repo
+```
+
+On each commit, the hooks run ruff (lint + format) and basic file checks (whitespace, YAML/TOML, merge markers, large files, private keys). If a hook fixes a file, the commit stops: `git add` the fixed files and commit again.
+
+### CI (GitHub Actions)
+
+`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`. Nothing to set up on GitHub: pushing the file turns it on.
+
+| Job | What it does |
+| --- | --- |
+| `checks` | `uv sync --locked`, ruff lint, ruff format check, pytest |
+| `docker-build` | Builds the Docker image (does not push it anywhere) |
+
+### Protect `main` (one time, on github.com)
+
+1. Repo → **Settings** → **Branches** → **Add branch ruleset** (or **Add classic branch protection rule**), branch `main`.
+2. Turn on **Require a pull request before merging**.
+3. Turn on **Require status checks to pass**, then add `checks` and `docker-build` (they appear in the list after CI has run once).
+4. Keep **Block force pushes** on. Save.
+
+Commits use Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`.
+
 ## Configuration
 
 Settings come from environment variables or a local `.env` file (never committed). See `.env.example` for the names.

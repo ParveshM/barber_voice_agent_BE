@@ -66,7 +66,7 @@ For every implementation request:
 
 Do not code before creating the prompt unless the user explicitly says to skip prompt creation.
 
-Roles (from the roadmap): the user writes tickets, makes decisions and owns the code; Claude reviews designs, ADRs and PRs, explains, pairs on hard parts and debugs. Offer a review at every phase gate.
+Roles (from the roadmap): the user makes decisions and owns the code; Claude reviews designs, ADRs and PRs, explains, pairs on hard parts and debugs. Offer a review at every phase gate.
 
 Commits use Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`.
 
@@ -116,7 +116,7 @@ Gate 1: PRD Must list agreed with the barber · architecture, data model and API
 - GitHub Actions: lint, test, build on every PR; PR template.
 - Secrets only in `.env`, never in git.
 
-Gate 2: a fresh clone runs with `docker compose up` · a test PR goes green in CI · Phase 3 tickets written and ready.
+Gate 2: a fresh clone runs with `docker compose up` · a test PR goes green in CI.
 
 ### Phase 3: Build milestones
 
