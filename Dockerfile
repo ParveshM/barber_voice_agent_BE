@@ -16,11 +16,14 @@ WORKDIR /srv
 COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev --no-install-project
 
-# Then the app code
+# Then the app code and Alembic config
+COPY alembic.ini ./
 COPY app ./app
 RUN uv sync --frozen --no-dev
 
-RUN useradd --create-home --uid 1000 appuser
+RUN useradd --create-home --uid 1000 appuser \
+    && mkdir -p /srv/data \
+    && chown -R appuser:appuser /srv/data
 USER appuser
 
 EXPOSE 8000

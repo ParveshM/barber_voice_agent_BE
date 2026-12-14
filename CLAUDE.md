@@ -264,7 +264,7 @@ Decided by ADRs (check `docs/adr/` first; if undecided, ask — do not assume):
 | 001 | Phone line | 4G modem + Asterisk, or a paid provider |
 | 002 | STT / TTS | AI4Bharat local models, or Sarvam |
 | 003 | LLM | Local model via Ollama, or a free API tier |
-| 004 | Database | SQLite or PostgreSQL |
+| 004 | Database | **Accepted: SQLite** (see [docs/adr/004-database.md](docs/adr/004-database.md)) |
 | 005 | Hosting | Small computer at the shop, or cloud + shop box |
 | 006 | Call recording and consent | What is recorded, retention, how callers are told |
 
@@ -282,6 +282,7 @@ The app's database, owned by the `app/queue` module, is the source of truth for 
 
 Core tables:
 
+- `shop_settings` (single-row dynamic shop settings)
 - `barbers`
 - `services`
 - `customers`
@@ -289,9 +290,11 @@ Core tables:
 - `callbacks`
 - `call_logs`
 
+`shop_settings` stores (single row, `id = 1`): timezone, opening hours (`open_time`, `close_time`), optional lunch break (`lunch_start`, `lunch_end`), optional weekly off day, late grace minutes.
+
 Each barber stores: name, status (open / break / off), active flag.
 
-Each service stores: name, duration in minutes, price.
+Each service stores: name, duration in minutes, price (`price_inr`), active flag.
 
 Each customer stores: phone number (from caller ID), name if known, usual barber if known.
 
@@ -302,6 +305,7 @@ Each queue entry stores:
 - service reference
 - type (booked / walk-in)
 - booked time (for bookings, today only)
+- snapshotted `duration_minutes` and `price_inr` from creation time
 - state (waiting / in progress / done / cancelled / no-show)
 - created, started and finished timestamps
 
@@ -309,7 +313,7 @@ Each callback stores: customer reference, reason, created time, resolved flag.
 
 Each call log stores: call ID, caller number, transcript, tools used, per-step delay, outcome, created time. Delete after 30 days.
 
-Shop settings (opening hours, lunch break, weekly off day, late grace period) live in config or a settings table, never hardcoded in rule logic.
+Shop settings (opening hours, lunch break, weekly off day, late grace period), services, and barbers live in the database (`shop_settings`, `services`, `barbers`) so they can be updated dynamically via API without restarting, never hardcoded in rule logic.
 
 When the schema changes, add a migration, update the API contract in `docs/`, and update affected tests.
 
@@ -317,11 +321,11 @@ When the schema changes, add a migration, update the API contract in `docs/`, an
 
 # 8. Shop configuration
 
-Before implementing queue rules, confirm the shop facts gathered in Phase 0 discovery: services with time and price, opening hours, lunch break, weekly off day, grace period for late bookings, number of barbers.
+Services (name, duration, price), opening hours, lunch break, weekly off day, late grace period, and barbers (names, count, active flag) are dynamic and updatable via the API (`shop_settings`, `services`, `barbers` tables).
 
-If a fact is unknown, ask the user. Do not invent prices, durations or hours.
+Do not hardcode shop prices, durations, hours, or barber names in rule logic.
 
-Use seed data for local development only, clearly marked as fake.
+Use seed data for local development and tests only, clearly marked as fake.
 
 ---
 
@@ -363,7 +367,7 @@ When this list changes, update it here only.
 
 # 10. Queue storage rules
 
-Queue history is append-only: change entry state, never delete entries.
+Queue history is append-only: change entry state, never delete entries. Barbers and services also use an `active` flag instead of hard deletes so historical queue entries remain valid.
 
 Cancel sets state to `cancelled`; late bookings past the grace period become `no-show`.
 
@@ -422,17 +426,27 @@ Booking confirmations repeat barber, time and service back to the caller and wai
 
 Use `POST` / `PATCH` / `DELETE` for actions that change state, for example:
 
+- `POST /auth/login`
+- `PATCH /shop/settings`
+- `POST /barbers`
+- `PATCH /barbers/{id}`
+- `PATCH /barbers/{id}/status`
+- `POST /services`
+- `PATCH /services/{id}`
 - `POST /queue/bookings`
 - `POST /queue/walk-ins`
 - `POST /queue/next`
 - `POST /queue/bookings/{id}/cancel`
-- `PATCH /barbers/{id}/status`
+- `POST /queue/bookings/{id}/no-show`
 - `POST /callbacks`
 - `POST /callbacks/{id}/resolve`
 
 Use `GET` only for reads:
 
 - `GET /shop/status`
+- `GET /shop/settings`
+- `GET /barbers`
+- `GET /services`
 - `GET /queue`
 - `GET /queue/wait-time`
 - `GET /queue/bookings/by-phone/{phone}`
@@ -569,10 +583,11 @@ Canonical list lives in `.env.example` (names and placeholders only). Real `.env
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Queue database connection (SQLite or PostgreSQL per ADR-004) |
+| `DATABASE_URL` | SQLite database URL per ADR-004 (e.g. `sqlite:///./data/barber.db`) |
 | `APP_ENV` | `local` / `staging` / `production` |
 | `LOG_LEVEL` | Default `INFO` |
 | `BARBER_PIN` | PIN for barber app login |
+| `AUTH_SECRET` | Optional HMAC signing secret for session tokens (ephemeral if unset) |
 | `LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` | Agent model (per ADR-003) |
 | `STT_PROVIDER` / `TTS_PROVIDER` / provider keys | Speech providers (per ADR-002) |
 | `ASTERISK_*` | Telephony bridge settings |

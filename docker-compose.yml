@@ -4,7 +4,14 @@ services:
     image: barber-ai-receptionist:local
     ports:
       - "8000:8000"
+    environment:
+      DATABASE_URL: sqlite:////srv/data/barber.db
     env_file:
       - path: .env
         required: false
+    volumes:
+      - barber_data:/srv/data
     restart: unless-stopped
+
+volumes:
+  barber_data:
