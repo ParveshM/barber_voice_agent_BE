@@ -33,3 +33,6 @@ Thumbs.db
 .vscode/
 .idea/
 /prompts
+
+# Spike results (raw model outputs)
+spikes/llm/results/
