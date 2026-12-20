@@ -16,7 +16,7 @@ Voice libraries (Pipecat, speech providers, Ollama clients) change fast. Before 
 
 # 1. Product
 
-The AI receptionist answers every call forwarded from the shop number and handles same-day queue questions in Malayalam (and Manglish).
+The AI receptionist answers every call forwarded from the shop number and handles same-day queue questions in Malayalam, including the English words callers use.
 
 Build only:
 
@@ -126,7 +126,7 @@ M2 (barber app, separate repo) and M3 can run side by side once M1 is done; M4â€
 | --- | --- | --- |
 | M1 Queue service (~1 week) | Schema + migrations; queue rules (wait time, booked-first, no-show, free slot); REST API matching the contract; unit tests for every PRD rule | Every queue rule has a passing test and the API docs page lists all endpoints |
 | M2 Barber app (separate repo) | Backend side only here: endpoints and PIN auth the app needs; live updates via polling first | The barber does each common action in one or two taps |
-| M3 Text agent (~1 week) | Tools calling the queue service layer; system prompt from conversation design; caller number from caller ID; first 30 Malayalam/Manglish eval cases | All Must stories work by typing, 0 wrong times or bookings in evals |
+| M3 Text agent (~1 week) | Tools calling the queue service layer; system prompt from conversation design; caller number from caller ID; first 30 Malayalam eval cases (including the English words callers use) | All Must stories work by typing, 0 wrong times or bookings in evals |
 | M4 Voice in the browser (~1 week) | STT/TTS behind one interface; Pipecat streaming with interruptions; per-step latency | Full spoken conversation in the browser, replies under 3 s |
 | M5 Phone line (~1 week) | Asterisk + modem streaming to voice; caller ID passed in; call forwarding; busy handling for a second caller | A normal phone call is answered and the booking appears in the barber app |
 | M6 Reliability (~1 week) | Fallbacks to callback; call logs (30 days); reminders (Should); health endpoints | Killing any one service never leaves a caller in silence |
@@ -263,7 +263,7 @@ Decided by ADRs (check `docs/adr/` first; if undecided, ask â€” do not assume):
 | --- | --- | --- |
 | 001 | Phone line | 4G modem + Asterisk, or a paid provider |
 | 002 | STT / TTS | AI4Bharat local models, or Sarvam |
-| 003 | LLM | Local model via Ollama, or a free API tier |
+| 003 | LLM | **Accepted: Gemini API free tier, `gemini-3.5-flash-lite`** (see [docs/adr/003-llm.md](docs/adr/003-llm.md)) |
 | 004 | Database | **Accepted: SQLite** (see [docs/adr/004-database.md](docs/adr/004-database.md)) |
 | 005 | Hosting | Small computer at the shop, or cloud + shop box |
 | 006 | Call recording and consent | What is recorded, retention, how callers are told |
@@ -588,7 +588,7 @@ Canonical list lives in `.env.example` (names and placeholders only). Real `.env
 | `LOG_LEVEL` | Default `INFO` |
 | `BARBER_PIN` | PIN for barber app login |
 | `AUTH_SECRET` | Optional HMAC signing secret for session tokens (ephemeral if unset) |
-| `LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` | Agent model (per ADR-003) |
+| `LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` | Agent model per ADR-003: `gemini` / `gemini-3.5-flash-lite` / Gemini API key (secret) |
 | `STT_PROVIDER` / `TTS_PROVIDER` / provider keys | Speech providers (per ADR-002) |
 | `ASTERISK_*` | Telephony bridge settings |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Alerts |
