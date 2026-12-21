@@ -1,15 +1,24 @@
 """Database repository helpers for the queue module."""
 
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.queue.models import Barber, Callback, Customer, QueueEntry, Service, ShopSettings
+from app.queue.models import (
+    Barber,
+    BarberLeave,
+    Callback,
+    Customer,
+    QueueEntry,
+    Service,
+    ShopSettings,
+)
 from app.queue.rules import ensure_utc
 from app.queue.schemas import (
     BarberDTO,
+    BarberLeaveDTO,
     BarberStatus,
     BookingDTO,
     CallbackDTO,
@@ -30,6 +39,7 @@ def to_shop_settings_dto(row: ShopSettings) -> ShopSettingsDTO:
         lunch_end=row.lunch_end,
         weekly_off_day=row.weekly_off_day,
         late_grace_minutes=row.late_grace_minutes,
+        max_booking_days_ahead=row.max_booking_days_ahead,
         updated_at=ensure_utc(row.updated_at),
     )
 
@@ -199,8 +209,13 @@ def get_or_create_customer(
 
 
 def list_active_queue_entries(
-    session: Session, *, barber_id: int | None = None
+    session: Session, *, barber_id: int | None = None, before_utc: datetime | None = None
 ) -> list[QueueEntryDTO]:
+    """Waiting and in-progress entries.
+
+    `before_utc` (start of tomorrow) keeps today's queue to today: bookings for later days
+    are left out, walk-ins (no booked time) are always kept.
+    """
     stmt = (
         select(QueueEntry, Customer, Barber, Service)
         .join(Customer, QueueEntry.customer_id == Customer.id)
@@ -210,6 +225,10 @@ def list_active_queue_entries(
     )
     if barber_id is not None:
         stmt = stmt.where(QueueEntry.barber_id == barber_id)
+    if before_utc is not None:
+        stmt = stmt.where(
+            or_(QueueEntry.booked_time.is_(None), QueueEntry.booked_time < before_utc)
+        )
 
     rows = session.execute(stmt).all()
     return [
@@ -286,27 +305,30 @@ def find_duplicate_active_booking(
     return _entry_to_booking_dto(entry, customer, barber, service, duplicate=True)
 
 
-def list_bookings_by_phone(
+def list_active_bookings(
     session: Session,
     *,
-    phone: str,
-    day_start_utc: datetime,
-    day_end_utc: datetime,
+    from_utc: datetime,
+    until_utc: datetime | None = None,
+    phone: str | None = None,
 ) -> list[BookingDTO]:
+    """Waiting and in-progress bookings from `from_utc` (until `until_utc`), by time."""
     stmt = (
         select(QueueEntry, Customer, Barber, Service)
         .join(Customer, QueueEntry.customer_id == Customer.id)
         .outerjoin(Barber, QueueEntry.barber_id == Barber.id)
         .join(Service, QueueEntry.service_id == Service.id)
         .where(
-            Customer.phone == phone,
             QueueEntry.type == "booked",
             QueueEntry.state.in_(("waiting", "in_progress")),
-            QueueEntry.booked_time >= day_start_utc,
-            QueueEntry.booked_time < day_end_utc,
+            QueueEntry.booked_time >= from_utc,
         )
         .order_by(QueueEntry.booked_time.asc(), QueueEntry.id.asc())
     )
+    if until_utc is not None:
+        stmt = stmt.where(QueueEntry.booked_time < until_utc)
+    if phone is not None:
+        stmt = stmt.where(Customer.phone == phone)
     rows = session.execute(stmt).all()
     return [
         _entry_to_booking_dto(entry, customer, barber, service)
@@ -435,3 +457,57 @@ def create_callback(session: Session, *, customer_id: int, reason: str, now: dat
     session.add(row)
     session.flush()
     return row
+
+
+def to_leave_dto(row: BarberLeave) -> BarberLeaveDTO:
+    return BarberLeaveDTO(
+        barber_id=row.barber_id,
+        date=row.leave_date,
+        reason=row.reason,
+        created_at=ensure_utc(row.created_at),
+    )
+
+
+def list_leaves(
+    session: Session,
+    *,
+    from_date: date,
+    to_date: date | None = None,
+    barber_id: int | None = None,
+) -> list[BarberLeave]:
+    stmt = (
+        select(BarberLeave)
+        .where(BarberLeave.leave_date >= from_date)
+        .order_by(BarberLeave.leave_date.asc(), BarberLeave.barber_id.asc())
+    )
+    if to_date is not None:
+        stmt = stmt.where(BarberLeave.leave_date <= to_date)
+    if barber_id is not None:
+        stmt = stmt.where(BarberLeave.barber_id == barber_id)
+    return list(session.scalars(stmt))
+
+
+def barber_ids_on_leave(session: Session, day: date) -> set[int]:
+    stmt = select(BarberLeave.barber_id).where(BarberLeave.leave_date == day)
+    return set(session.scalars(stmt))
+
+
+def get_leave(session: Session, barber_id: int, day: date) -> BarberLeave | None:
+    stmt = select(BarberLeave).where(
+        BarberLeave.barber_id == barber_id, BarberLeave.leave_date == day
+    )
+    return session.scalars(stmt).first()
+
+
+def create_leave(
+    session: Session, *, barber_id: int, day: date, reason: str | None, now: datetime
+) -> BarberLeave:
+    row = BarberLeave(barber_id=barber_id, leave_date=day, reason=reason, created_at=now)
+    session.add(row)
+    session.flush()
+    return row
+
+
+def delete_leave(session: Session, row: BarberLeave) -> None:
+    session.delete(row)
+    session.flush()

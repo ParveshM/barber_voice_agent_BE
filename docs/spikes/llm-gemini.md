@@ -13,7 +13,7 @@ Can a free Gemini model choose the right queue tool with the right arguments fro
 
 | Item | Value |
 | --- | --- |
-| SDK | `google-genai` 3.12.0 (dependency group `spike`) |
+| SDK | `google-genai` 3.12.0 (app runtime dependency since M3) |
 | Model | `gemini-3.5-flash-lite` |
 | Thinking | `MINIMAL` thinking level |
 | Temperature | 0.0 |

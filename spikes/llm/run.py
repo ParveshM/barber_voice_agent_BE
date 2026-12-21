@@ -3,7 +3,7 @@
 Throwaway code. Fake shop data only; tools are never executed.
 
 Usage:
-    uv run --group spike --env-file .env python -m spikes.llm.run --model gemini-2.5-flash
+    uv run --env-file .env python -m spikes.llm.run --model gemini-2.5-flash
 """
 
 from __future__ import annotations

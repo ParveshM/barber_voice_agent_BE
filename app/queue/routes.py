@@ -1,5 +1,6 @@
 """Thin FastAPI route handlers for the queue, barber, service, shop, and callback API."""
 
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
@@ -10,6 +11,9 @@ from app.queue.schemas import (
     E164_PHONE_PATTERN,
     BarberCreate,
     BarberDTO,
+    BarberLeaveCreate,
+    BarberLeaveDTO,
+    BarberLeaveResult,
     BarberStatusUpdate,
     BarberUpdate,
     BookingCreate,
@@ -150,6 +154,48 @@ def set_barber_status(
     return service.set_barber_status(id, body)
 
 
+@router.get(
+    "/barbers/{id}/leave",
+    tags=["barbers"],
+    summary="List a barber's leave days (default from today onwards)",
+    response_model=list[BarberLeaveDTO],
+    responses={**_COMMON_AUTH_ERROR, **_NOT_FOUND_ERROR},
+)
+def list_barber_leave(
+    id: ResourceId,
+    service: QueueServiceDep,
+    from_date: Annotated[date | None, Query()] = None,
+    to_date: Annotated[date | None, Query()] = None,
+) -> list[BarberLeaveDTO]:
+    return service.list_leave(barber_id=id, from_date=from_date, to_date=to_date)
+
+
+@router.post(
+    "/barbers/{id}/leave",
+    tags=["barbers"],
+    summary="Mark a barber on leave for one day",
+    status_code=status.HTTP_201_CREATED,
+    response_model=BarberLeaveResult,
+    responses={**_COMMON_AUTH_ERROR, **_NOT_FOUND_ERROR, **_CONFLICT_ERROR, **_VALIDATION_ERROR},
+)
+def add_barber_leave(
+    id: ResourceId, body: BarberLeaveCreate, service: QueueServiceDep
+) -> BarberLeaveResult:
+    return service.add_leave(id, body)
+
+
+@router.delete(
+    "/barbers/{id}/leave/{date}",
+    tags=["barbers"],
+    summary="Remove a barber's leave day",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={**_COMMON_AUTH_ERROR, **_NOT_FOUND_ERROR, **_VALIDATION_ERROR},
+)
+def remove_barber_leave(id: ResourceId, date: date, service: QueueServiceDep) -> Response:
+    service.remove_leave(id, date)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # --- Services ---
 
 
@@ -226,10 +272,25 @@ def get_wait_time(
     return service.get_wait_time(barber_id=barber_id, service_id=service_id)
 
 
+@router.get(
+    "/queue/bookings",
+    tags=["queue"],
+    summary="List active bookings (waiting and in_progress) for one day",
+    response_model=list[BookingDTO],
+    responses={**_COMMON_AUTH_ERROR, **_VALIDATION_ERROR},
+)
+def list_bookings(
+    service: QueueServiceDep,
+    date: Annotated[date | None, Query()] = None,
+) -> list[BookingDTO]:
+    return service.list_bookings_on(date)
+
+
 @router.post(
     "/queue/bookings",
     tags=["queue"],
-    summary="Create a same-day booking (or return existing active booking if duplicate)",
+    summary="Create a booking for today or up to max_booking_days_ahead days ahead "
+    "(or return existing active booking if duplicate)",
     status_code=status.HTTP_201_CREATED,
     response_model=BookingDTO,
     responses={
@@ -257,7 +318,7 @@ def create_booking(
 @router.get(
     "/queue/bookings/by-phone/{phone}",
     tags=["queue"],
-    summary="Look up today's active booking(s) for a phone number",
+    summary="Look up today's and upcoming active booking(s) for a phone number",
     response_model=list[BookingDTO],
     responses={**_COMMON_AUTH_ERROR, **_VALIDATION_ERROR},
 )

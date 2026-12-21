@@ -214,6 +214,92 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /barbers/{id}/leave:
+    get:
+      tags: [barbers]
+      summary: List a barber's leave days (default from today onwards)
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+        - name: from_date
+          in: query
+          required: false
+          description: First date to include (shop-local, YYYY-MM-DD); default today
+          schema:
+            type: string
+            format: date
+        - name: to_date
+          in: query
+          required: false
+          description: Last date to include (shop-local, YYYY-MM-DD); default no limit
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Leave days ordered by date
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/BarberLeave"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [barbers]
+      summary: Mark a barber on leave for one day
+      description: >
+        Existing bookings with this barber on that day are not cancelled; they are
+        returned in `affected_bookings` so the barber can call those customers.
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BarberLeaveCreate"
+      responses:
+        "201":
+          description: Leave day added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BarberLeaveResult"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /barbers/{id}/leave/{date}:
+    delete:
+      tags: [barbers]
+      summary: Remove a barber's leave day
+      parameters:
+        - $ref: "#/components/parameters/ResourceId"
+        - name: date
+          in: path
+          required: true
+          description: Leave date (shop-local, YYYY-MM-DD)
+          schema:
+            type: string
+            format: date
+      responses:
+        "204":
+          description: Leave day removed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /services:
     get:
       tags: [services]
@@ -292,6 +378,8 @@ paths:
     get:
       tags: [queue]
       summary: List today's active queue entries (waiting and in_progress)
+      description: Today only. Bookings for later days never appear here, in wait
+        times, in shop status or in `POST /queue/next`.
       parameters:
         - name: barber_id
           in: query
@@ -346,9 +434,37 @@ paths:
           $ref: "#/components/responses/NotFound"
 
   /queue/bookings:
+    get:
+      tags: [queue]
+      summary: List active bookings (waiting and in_progress) for one day
+      parameters:
+        - name: date
+          in: query
+          required: false
+          description: Shop-local date (YYYY-MM-DD); default today
+          schema:
+            type: string
+            format: date
+      responses:
+        "200":
+          description: Active bookings for that day ordered by time
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Booking"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/ValidationError"
     post:
       tags: [queue]
-      summary: Create a same-day booking (or return existing active booking if duplicate)
+      summary: Create a booking for today or up to max_booking_days_ahead days ahead (or return existing active booking if duplicate)
+      description: >
+        Errors (409): `not_today` (date in the past), `too_far_ahead`, `shop_closed`
+        (weekly off, outside hours or lunch on that date), `barber_on_leave`,
+        `slot_taken`, `conflict` (inactive barber/service, or barber off today).
       requestBody:
         required: true
         content:
@@ -363,7 +479,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Booking"
         "200":
-          description: Active booking already exists today for this customer and barber; returning existing booking
+          description: Active booking already exists on that day for this customer and barber; returning existing booking
           content:
             application/json:
               schema:
@@ -380,7 +496,7 @@ paths:
   /queue/bookings/by-phone/{phone}:
     get:
       tags: [queue]
-      summary: Look up today's active booking(s) for a phone number
+      summary: Look up today's and upcoming active booking(s) for a phone number
       description: >
         Security note: `{phone}` appears in the URL path; M1 access logging
         middleware must mask phone numbers before writing request logs.
@@ -395,7 +511,7 @@ paths:
           example: "+910000000001"
       responses:
         "200":
-          description: Active bookings for this phone number today (empty array if none)
+          description: Active bookings for this phone number from today onwards, ordered by time (empty array if none)
           content:
             application/json:
               schema:
@@ -702,6 +818,7 @@ components:
         - lunch_end
         - weekly_off_day
         - late_grace_minutes
+        - max_booking_days_ahead
         - updated_at
       properties:
         timezone:
@@ -734,6 +851,12 @@ components:
           minimum: 0
           maximum: 180
           example: 15
+        max_booking_days_ahead:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: How many days after today can be booked (0 = today only)
+          example: 7
         updated_at:
           type: string
           format: date-time
@@ -773,6 +896,12 @@ components:
           minimum: 0
           maximum: 180
           example: 15
+        max_booking_days_ahead:
+          type: integer
+          minimum: 0
+          maximum: 30
+          description: How many days after today can be booked (0 = today only)
+          example: 7
 
     Barber:
       type: object
@@ -1048,7 +1177,7 @@ components:
           example: waiting
         duplicate:
           type: boolean
-          description: True when an existing active booking today was returned instead of creating a duplicate
+          description: True when an existing active booking on the same day was returned instead of creating a duplicate
           example: false
         created_at:
           type: string
@@ -1080,7 +1209,7 @@ components:
         booked_time:
           type: string
           format: date-time
-          description: Booked slot start time (must be today in shop timezone)
+          description: Booked slot start time; its shop-local date must be between today and today + max_booking_days_ahead
           example: "2026-12-13T10:30:00Z"
 
     WalkInCreate:
@@ -1230,6 +1359,56 @@ components:
           maxLength: 200
           example: asked_for_barber
 
+    BarberLeave:
+      type: object
+      additionalProperties: false
+      required: [barber_id, date, reason, created_at]
+      properties:
+        barber_id:
+          type: integer
+          minimum: 1
+          example: 1
+        date:
+          type: string
+          format: date
+          example: "2026-12-18"
+        reason:
+          type: ["string", "null"]
+          maxLength: 80
+          example: null
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-12-13T08:00:00Z"
+
+    BarberLeaveCreate:
+      type: object
+      additionalProperties: false
+      required: [date]
+      properties:
+        date:
+          type: string
+          format: date
+          description: Shop-local date, today or later
+          example: "2026-12-18"
+        reason:
+          type: ["string", "null"]
+          maxLength: 80
+          example: null
+
+    BarberLeaveResult:
+      type: object
+      additionalProperties: false
+      required: [leave, affected_bookings]
+      properties:
+        leave:
+          $ref: "#/components/schemas/BarberLeave"
+        affected_bookings:
+          type: array
+          description: Active bookings with this barber on that day (not cancelled)
+          items:
+            $ref: "#/components/schemas/Booking"
+
     ErrorDetail:
       type: object
       additionalProperties: false
@@ -1242,6 +1421,8 @@ components:
             - validation_error
             - slot_taken
             - not_today
+            - too_far_ahead
+            - barber_on_leave
             - shop_closed
             - unauthorized
             - conflict

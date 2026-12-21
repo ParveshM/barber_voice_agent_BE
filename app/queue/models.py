@@ -1,15 +1,17 @@
 """SQLAlchemy ORM models for the queue database (see docs/data-model.md)."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -38,6 +40,10 @@ class ShopSettings(Base):
             name="ck_shop_settings_weekly_off_day",
         ),
         CheckConstraint("late_grace_minutes >= 0", name="ck_shop_settings_grace_non_negative"),
+        CheckConstraint(
+            "max_booking_days_ahead BETWEEN 0 AND 30",
+            name="ck_shop_settings_max_booking_days_ahead",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
@@ -48,6 +54,7 @@ class ShopSettings(Base):
     lunch_end: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     weekly_off_day: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
     late_grace_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=15)
+    max_booking_days_ahead: Mapped[int] = mapped_column(Integer, nullable=False, default=7)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
     )
@@ -78,6 +85,26 @@ class Barber(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
+
+
+class BarberLeave(Base):
+    """One shop-local day a barber is away. Configuration, so removing it deletes the row."""
+
+    __tablename__ = "barber_leaves"
+    __table_args__ = (
+        UniqueConstraint("barber_id", "leave_date", name="uq_barber_leaves_barber_date"),
+        Index("ix_barber_leaves_date", "leave_date"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    barber_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("barbers.id", ondelete="RESTRICT"), nullable=False
+    )
+    leave_date: Mapped[date] = mapped_column(Date, nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now
     )
 
 
@@ -139,7 +166,7 @@ class Customer(Base):
 
 
 class QueueEntry(Base):
-    """Append-only same-day booking or walk-in entry in the shop queue."""
+    """Append-only booking (today or a later day in the window) or walk-in queue entry."""
 
     __tablename__ = "queue_entries"
     __table_args__ = (

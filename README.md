@@ -27,6 +27,21 @@ uv run uvicorn app.main:app --reload      # start the app, reloads on code chang
 
 Check it: `curl http://localhost:8000/health` or open http://localhost:8000/docs
 
+## Talk to the agent by typing (M3)
+
+Needs `LLM_API_KEY` in your env file (Gemini free tier, see `docs/adr/003-llm.md`) and a local database with fake data:
+
+```
+uv run alembic upgrade head                               # create/upgrade the local database
+uv run python -m app.queue.seed                           # add fake shop data (never in production)
+uv run python -m app.voice.chat --caller +910000000001    # chat as a fake caller
+uv run python -m app.voice.chat --hidden                  # chat with a hidden caller ID
+```
+
+Type in Malayalam; each turn prints the tool calls and the delay. Type `exit` to hang up. The chat is disabled when `APP_ENV=production`.
+
+Terminals draw Malayalam badly (letters overlap). Add `--transcript chats/test1.md` to also write each turn to a UTF-8 markdown file, and open it in VS Code (Markdown preview: Ctrl+Shift+V) next to the terminal. `chats/` is gitignored.
+
 ## Run with Docker
 
 Docker packages the app with its Python and libraries into an **image**, and runs it as a **container**. `docker-compose.yml` describes the containers to run (just `app` for now).

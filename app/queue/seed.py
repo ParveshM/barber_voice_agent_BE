@@ -20,6 +20,7 @@ FAKE_DEFAULT_SETTINGS = {
     "lunch_end": "14:00",
     "weekly_off_day": 1,
     "late_grace_minutes": 15,
+    "max_booking_days_ahead": 7,
 }
 
 FAKE_BARBERS = (
