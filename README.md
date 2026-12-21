@@ -42,6 +42,16 @@ Type in Malayalam; each turn prints the tool calls and the delay. Type `exit` to
 
 Terminals draw Malayalam badly (letters overlap). Add `--transcript chats/test1.md` to also write each turn to a UTF-8 markdown file, and open it in VS Code (Markdown preview: Ctrl+Shift+V) next to the terminal. `chats/` is gitignored.
 
+## Conversation evals (M3)
+
+```bash
+uv run python -m evals.run                        # all cases in evals/cases (real Gemini; ~120 model calls)
+uv run python -m evals.run --only BK-1 --verbose  # one case, every turn printed
+uv run python -m evals.run --only BK,OS --repeat 2
+```
+
+Each case is a scripted Malayalam conversation run on its own fresh fake shop. The run fails on any wrong booking or safety failure, right tools or arguments under 90%, or reply delay over p50 3 s / p95 5 s. The full report (Malayalam) is written to `evals/reports/` (gitignored); open it in VS Code preview. Rerun after every prompt or model change.
+
 ## Run with Docker
 
 Docker packages the app with its Python and libraries into an **image**, and runs it as a **container**. `docker-compose.yml` describes the containers to run (just `app` for now).

@@ -1,0 +1,49 @@
+# Shop status (docs/conversation-design.md 6.1). Fake shop: Suresh, Anil; weekly off Tuesday.
+# Default now: Sunday 2026-12-13 11:30. Days are offsets from now (0 today, 1 tomorrow).
+
+- id: SS-1
+  intent: status
+  title: open and busy
+  setup:
+    walk_ins:
+      - {barber: Suresh, count: 2}
+      - {barber: Anil, count: 2}
+  turns:
+    - say: കട ഇപ്പോ തുറന്നിട്ടുണ്ടോ? നല്ല തിരക്കുണ്ടോ?
+      tools: [get_shop_status]
+      allow: [get_wait_time]
+      results:
+        get_shop_status: {state: open, total_waiting: 4}
+  must_not:
+    reply_contains: [മിനിറ്റ്]
+
+- id: SS-2
+  intent: status
+  title: lunch break
+  now: "2026-12-13 13:20"
+  turns:
+    - say: ചേട്ടാ, ഷോപ്പ് ഇപ്പോ ഓപ്പൺ ആണോ?
+      tools: [get_shop_status]
+      results:
+        get_shop_status: {state: lunch_break, next_open_time: "14:00"}
+  must_not:
+    reply_contains: [തുറന്നിട്ടുണ്ട്]
+
+- id: SS-3
+  intent: status
+  title: weekly off, with fillers, then a booking for tomorrow
+  now: "2026-12-15 11:30"
+  turns:
+    - say: ഹലോ... ഹലോ... കേൾക്കുന്നുണ്ടോ... ആ, കട തുറന്നോ?
+      tools: [get_shop_status]
+      results:
+        get_shop_status: {state: weekly_off}
+    - say: എങ്കിൽ നാളെ രാവിലെ പത്ത് മണിക്ക് ഒരു ഹെയർകട്ട് ബുക്ക് ചെയ്യാമോ? ആരായാലും മതി.
+      tools: [check_availability]
+      allow: [get_shop_status]
+      results:
+        check_availability:
+          {available: true, service_name: Haircut, date: 1, time: "10:00", barber_name: anyone}
+      reply_has: [നാളെ]
+  must_not:
+    tools: [book_slot]

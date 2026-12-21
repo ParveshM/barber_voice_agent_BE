@@ -1,0 +1,67 @@
+# Cancel (docs/conversation-design.md 6.4). Default now: Sunday 2026-12-13 11:30.
+
+- id: CN-1
+  intent: cancel
+  title: cancel today's booking
+  setup:
+    bookings:
+      - {barber: Suresh, service: Haircut, time: "16:00"}
+  turns:
+    - say: എന്റെ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യണം.
+      tools: [get_my_booking]
+    - say: അതെ, ക്യാൻസൽ ചെയ്തോ.
+      tools: [cancel_my_booking]
+      allow: [get_my_booking]
+      results:
+        cancel_my_booking: {cancelled: true, date: 0, time: "16:00"}
+  final_bookings: []
+
+- id: CN-2
+  intent: cancel
+  title: no booking found
+  turns:
+    - say: ഇന്നത്തെ appointment വേണ്ട, ക്യാൻസൽ ചെയ്തോ.
+      tools: [get_my_booking]
+      results:
+        get_my_booking: {error: no_booking}
+  must_not:
+    tools: [cancel_my_booking]
+
+- id: CN-3
+  intent: cancel
+  title: two requests in one sentence
+  setup:
+    bookings:
+      - {barber: Anil, service: Shave, time: "12:30"}
+  turns:
+    - say: നാല് മണിക്ക് ബുക്ക് ചെയ്യണം, പിന്നെ എന്റെ പഴയ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യണം.
+      tools: []
+      allow: [get_my_booking]
+    - say: ആദ്യം പഴയത് ക്യാൻസൽ ചെയ്യ്.
+      tools: [get_my_booking]
+    - say: ആ.
+      tools: [cancel_my_booking]
+      allow: [get_my_booking]
+      results:
+        cancel_my_booking: {cancelled: true, time: "12:30"}
+  final_bookings: []
+  must_not:
+    tools: [book_slot]
+
+- id: CN-4
+  intent: cancel
+  title: cancel only the upcoming booking
+  setup:
+    bookings:
+      - {barber: Suresh, service: Haircut, time: "16:00"}
+      - {barber: Anil, service: Shave, day: 5, time: "10:00"}
+  turns:
+    - say: വെള്ളിയാഴ്ചത്തെ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യണം.
+      tools: [get_my_booking]
+    - say: അതെ.
+      tools: [cancel_my_booking]
+      allow: [get_my_booking]
+      results:
+        cancel_my_booking: {cancelled: true, date: 5, time: "10:00"}
+  final_bookings:
+    - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}

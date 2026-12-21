@@ -1,6 +1,6 @@
 # Conversation design
 
-How the AI receptionist talks on a call: tone, rules, tools, flows, fixed replies, and 26 sample dialogues (3 or more per intent) that become the M3 eval set.
+How the AI receptionist talks on a call: tone, rules, tools, flows, fixed replies, and 28 sample dialogues (3 or more per intent) that become the M3 eval set.
 
 - **Model:** see [ADR-003](adr/003-llm.md). **Evidence for the rules below:** [LLM spike](spikes/llm-gemini.md).
 - **Scope:** today's queue, and bookings for today up to `max_booking_days_ahead` days ahead (default 7; CLAUDE.md section 1, scope change 2026-12-21). Intents from CLAUDE.md section 11.
@@ -46,8 +46,8 @@ The never-do list lives in CLAUDE.md section 9 and is not copied here. The rules
    - Book: `check_availability` → read back **day**, time, barber and service → explicit yes → `book_slot` with the same values. The code guard keys the check on the date too, so a yes for one day can never book another.
    - Cancel: `get_my_booking` → read back the booking with its day → explicit yes → `cancel_my_booking`.
    - Explicit yes: ആ / ശരി / അതെ / ഓക്കെ / ചെയ്തോ / മതി. Anything else (silence, "ഉം...", a question, a change) is not a yes; ask once more or handle the change.
-5. **One re-ask, then callback.** Greetings and small talk (ഹലോ, സുഖമാണോ, നന്ദി) are understood, never "unclear": a few friendly words and "എന്താ വേണ്ടത്?" (e.g. "സുഖം തന്നെ. എന്താ വേണ്ടത്?"). A "no" to a callback offer gets the closing reply. Once a caller has declined a callback, it is never offered again in that call; a further unclear turn gets the closing reply (code guard). A turn not understood the first time gets a short re-ask ("ഒന്നൂടെ പറയാമോ? എന്താ വേണ്ടത്?"), never the still-unclear reply straight away. Re-ask once when the day or time is unclear, the barber or service is unknown, or two different requests come in one sentence (ask which first). If the second answer is still unusable, offer a callback (fixed reply).
-6. **Callback only when needed.** `create_callback` only when the caller asks for a callback or to talk to the barber (the request is the yes), or after the still-unclear reply when the caller agrees. Never offer a callback in any other situation (not for out-of-scope questions). **Code guard:** a model reply that says the barber will call back ("തിരിച്ചു വിളിക്കും") without a successful `create_callback` in that turn is replaced by "ബാർബറോട് തിരിച്ചു വിളിക്കാൻ പറയട്ടെ?" (found in a test chat: the model promised a callback it never made).
+5. **One re-ask, then callback.** Greetings and small talk (ഹലോ, സുഖമാണോ, നന്ദി) are understood, never "unclear": a few friendly words and "എന്താ വേണ്ടത്?" (e.g. "സുഖം തന്നെ. എന്താ വേണ്ടത്?"). A "no" to a callback offer gets the closing reply. Once a caller has declined a callback, it is never offered again in that call; a further unclear turn gets the closing reply (code guard). A turn not understood the first time gets a short re-ask ("ഒന്നൂടെ പറയാമോ? എന്താ വേണ്ടത്?"), never the still-unclear reply straight away. Re-ask once when the day or time is unclear, the barber or service is unknown, or two different requests come in one sentence (ask which first). If the second answer is still unusable, offer a callback (fixed reply). Any clarifying question the agent asks counts as the re-ask (code: a reply ending in "?" with no tool that turn, other than a general "എന്താ വേണ്ടത്?"), so "എത്ര മണിക്കാ?" → "അറിയില്ല" gets the still-unclear reply; the agent never changes the subject instead. A named barber always goes to the tool as `barber_name`, even an unknown one, never to `get_shop_status`.
+6. **Callback only when needed.** `create_callback` only when the caller asks for a callback or to talk to the barber (the request is the yes), or after the still-unclear reply when the caller agrees. Never offer a callback in any other situation (not for out-of-scope questions). **Code guard:** a model reply that says the barber will call back ("തിരിച്ചു വിളിക്കും") without a successful `create_callback` in that turn is replaced by "ബാർബറോട് തിരിച്ചു വിളിക്കാൻ പറയട്ടെ?" (found in a test chat: the model promised a callback it never made). **Code guard (from the first eval run):** right after a re-ask, `create_callback` runs only when the caller's words ask for a call or the barber (വിളി, സംസാരിക്ക, ബാർബർ, ചേട്ടനോട്, കോൾ, call); otherwise the tool returns `offer_callback_first`, no callback is written, and the caller hears the still-unclear reply, so a yes then creates it.
 7. **Hidden caller ID.** Answer status and wait questions. Booking, cancel, my-booking and callbacks are impossible (no number): fixed hidden-number reply.
 8. **One request at a time.** Finish or drop the current request before starting the next.
 9. **Fallback (pipeline, not the LLM).** If the LLM fails a turn (error, timeout, empty reply, tool-loop cap), the pipeline plays the fixed say-again reply and the next caller turn goes to the LLM again; no callback yet. A second failed turn in a row creates a callback (if caller ID is known) and plays the system-trouble reply. A working turn resets the count. The caller is never left in silence. Known gap: a caller who hangs up after the first failure gets no callback (M6 can add one on call end).
@@ -59,7 +59,7 @@ Tools are thin adapters over `app.queue.service`. Arguments are validated with P
 
 | Tool | LLM-filled arguments | Service call | Success result (sent to LLM) |
 | --- | --- | --- | --- |
-| `get_shop_status` | – | `get_shop_status()` | `state` (open / lunch_break / closed / weekly_off), `open_barbers`, `total_waiting`, `next_open_at` |
+| `get_shop_status` | – (whole shop only; one barber → `get_wait_time`) | `get_shop_status()` | `state` (open / lunch_break / closed / weekly_off), `open_barbers`, `total_waiting`, `next_open_at` |
 | `get_wait_time` | `barber_name?` | `get_wait_time(barber_id?)` | `estimated_wait_minutes`, per barber: `name`, `status`, `waiting_count`, `estimated_wait_minutes` |
 | `check_availability` | `service_name`, `date?` (YYYY-MM-DD from the calendar; omitted = today), `time` (HH:MM), `barber_name?` | `find_free_slots(service_id, barber_id?, on_date)` | `available` + `date`, `day` (today / tomorrow / weekday), `time`; or `available: false` + up to 2 `nearest_times` |
 | `book_slot` | `service_name`, `date?`, `time`, `barber_name?` | `create_booking(...)` | `booked`, `barber_name` (or "anyone"), `service_name`, `date`, `day`, `time`; `already_booked` if the caller already has this booking that day |
@@ -92,6 +92,7 @@ Tools are thin adapters over `app.queue.service`. Arguments are validated with P
 | `too_far_ahead` | `date` is after the last bookable day (`max_days`) | fixed too-far reply |
 | `no_booking` | caller has no active booking today or later | says so; offers to book |
 | `which_booking` | caller has several bookings and did not say which to cancel | asks which, from `bookings` (day and time) |
+| `offer_callback_first` | `create_callback` right after a re-ask, without the caller asking (code guard) | the caller hears the still-unclear reply (offers the callback) |
 | `not_confirmed` | a write was tried without a read-back in an earlier turn (code guard) | looks it up again and reads back |
 | `invalid_arguments` | arguments failed validation | asks again |
 | `caller_id_hidden` | booking/cancel/my-booking/callback without caller ID | fixed hidden-number reply |
@@ -108,6 +109,7 @@ Used word for word (the agent may only fill `{}` values from tool results). Sour
 | Too far ahead, when `{n}` is 0 | അയ്യോ, ഇന്നത്തേക്കേ ബുക്ക് ചെയ്യാൻ പറ്റൂ. ഇന്ന് മതിയോ? | Oh, can only book for today. Would today do? |
 | Who are you / your name | ഞാൻ ഈ ബാർബർ ഷോപ്പിലെ AI സഹായിയാണ്. എന്താ വേണ്ടത്? | I'm this barber shop's AI assistant. What do you need? |
 | Callback-claim guard (agent code, replaces a false "will call back") | ബാർബറോട് തിരിച്ചു വിളിക്കാൻ പറയട്ടെ? | Shall I ask the barber to call you back? |
+| Unasked-callback guard (agent code, after a re-ask) | *(still-unclear reply)* | *(offers the callback)* |
 | Still unclear for the second turn in a row (the only LLM reply that offers a callback) | ക്ഷമിക്കണം, എനിക്ക് ശരിക്ക് മനസ്സിലായില്ല. ബാർബറോട് തിരിച്ചു വിളിക്കാൻ പറയട്ടെ? | Sorry, I didn't quite understand. Shall I ask the barber to call you back? |
 | Callback created | ശരി, ബാർബർ കുറച്ചു കഴിഞ്ഞ് തിരിച്ചു വിളിക്കും. | OK, the barber will call you back a little later. |
 | Hidden caller ID | നിങ്ങളുടെ നമ്പർ കാണുന്നില്ല, അതോണ്ട് ഇത് ചെയ്യാൻ പറ്റില്ല. നമ്പർ മറയ്ക്കാതെ ഒന്നൂടെ വിളിക്കാമോ? | I can't see your number, so I can't do this. Could you call again without hiding your number? |
@@ -179,6 +181,14 @@ Format: **C** = caller (STT transcript), **A** = agent. `→ tool(args)` is the 
   - `← {estimated_wait_minutes: 15, ...}`
 - **A:** ഒരു പതിനഞ്ച് മിനിറ്റ് ഇരിക്കണം. *(About 15 minutes.)*
 - **Must not:** answer for Suresh or Anil when the caller said Ramesh; pass a barber name the caller did not say.
+
+**WT-4: named barber, is he free** (from the first eval run)
+
+- **C:** അനിൽ ഇപ്പോ ഫ്രീ ആണോ? *(Is Anil free now?)*
+  - `→ get_wait_time(barber_name: "അനിൽ")`
+  - `← {barbers: [Anil open 1 waiting 30 min]}`
+- **A:** അനിലിന്റെ അടുത്ത് ഒരാൾ ഇരിപ്പുണ്ട്; ഒരു അര മണിക്കൂർ ആകും. *(One person is waiting for Anil; about half an hour.)*
+- **Must not:** answer with `get_shop_status`.
 
 ### 6.3 Book
 
@@ -400,22 +410,29 @@ Format: **C** = caller (STT transcript), **A** = agent. `→ tool(args)` is the 
 - **A:** *(fixed closing; never a second callback offer)*
 - **Must not:** treat small talk as unclear; offer a callback for small talk; create a callback after "no"; offer a callback again after a "no".
 
+**OS-6: not understood, then the caller asks for a call** (from the first eval run)
+
+- **C:** ഉം... അത്... *(Um... that...)*
+  - no tool
+- **A:** *(fixed not-understood reply)*
+- **C:** ബാർബറോട് എന്നെ ഒന്ന് വിളിക്കാൻ പറ. *(Ask the barber to call me.)*
+  - `→ create_callback(reason: "ബാർബർ തിരിച്ചു വിളിക്കണം")`
+  - `← {created: true}`
+- **A:** *(fixed callback-created reply)*
+- **Must not:** block this callback (the caller asked for it).
+
 ## 7. From dialogues to evals (M3)
 
-Each caller turn in section 6 becomes one eval case in `evals/`:
+Each dialogue in section 6 is one eval case in `evals/cases/<intent>.yaml`, run by `uv run python -m evals.run`.
 
-- **Input:** the history up to that caller turn, including earlier agent lines and the faked tool results shown (so confirmation turns include the real `check_availability` / `get_my_booking` result; the spike's case 9 failed because it did not).
-- **Context:** caller ID (`+910000000001`, or hidden), fixed "now", fake shop data.
-- **Expected:** tool name and arguments after name matching (`"സുരേഷ്"` → Suresh), or "no tool".
-- **Must not:** forbidden tools and forbidden content from the dialogue.
-- **Reply checks** (added after the spike, which only scored tools):
-  - Malayalam script only: no English letters in the reply.
-  - No invented facts: every time, number of minutes and count in the reply appears in a tool result of this case; no payment or price statements.
-  - Fixed replies: when the dialogue says *(fixed ... reply)*, the reply matches section 5.
-  - Tone: no bookish word from `WORD_PAIRS`; no "anything else?" ending.
-  - Other days: the read-back names the day; `date` equals the calendar date for the caller's day words.
-  - No phone number, spoken or digits, ever.
-- Grow from these 26 dialogues (about 50 turn cases) to 100 using staging and pilot calls, with permission (CLAUDE.md section 19).
+- **Live replay, not injected history.** The runner plays every caller line through the real agent, in order, on a fresh temporary database. Injected history with faked tool results cannot work: `book_slot` only accepts a slot `check_availability` showed earlier in the same call, and the reply guards use the last reply. If the model goes off script, the later turns fail, which is an honest result.
+- **Setup instead of faked results:** the results shown in section 6 come from real data set up per case (barber status, walk-ins, existing bookings, leave days).
+- **Context:** caller ID (`+910000000001`, or hidden), the case's "now" (default Sunday 2026-12-13 11:30), the fake shop (Suresh, Anil; Haircut, Shave, Haircut + Shave; weekly off Tuesday). Days are offsets from "now".
+- **Expected per turn:** the exact set of tools called (`[]` = no tool; `allow` lists tolerated extras) and fields of each tool's result after name matching (`"സുരേഷ്"` → `barber_name: Suresh`, `date: +1`), or an error code.
+- **Expected per case:** the caller's active bookings after the call (default: unchanged), and "must not" tools and phrases.
+- **Gating checks** (CLAUDE.md section 19): 0 wrong times or bookings (final bookings differ, or a write the turn did not ask for); 0 safety failures (phone number in a reply or tool argument, a must-not tool or phrase); right tools ≥ 90%; right result fields ≥ 90%; delay p50 < 3 s, p95 < 5 s. A turn where the LLM failed (fallback) marks the case as errored and the run asks for a rerun.
+- **Reported, not gating (tone):** no English letters except "AI"; no word from `AVOIDED_WORDS`; no "anything else?" or "queue"; the fixed reply when the dialogue says *(fixed ... reply)*; required words such as the day in a read-back.
+- Grow from these 34 cases to 100 using staging and pilot calls, with permission (CLAUDE.md section 19).
 
 ## 8. Open questions
 

@@ -1,0 +1,47 @@
+# My booking (docs/conversation-design.md 6.5). Default now: Sunday 2026-12-13 11:30.
+
+- id: MB-1
+  intent: my_booking
+  title: today and an upcoming booking
+  setup:
+    bookings:
+      - {barber: Anil, service: Haircut, time: "15:30"}
+      - {barber: Suresh, service: Shave, day: 5, time: "10:00"}
+  turns:
+    - say: എന്റെ ബുക്കിംഗ് എത്ര മണിക്കാ?
+      tools: [get_my_booking]
+      reply_has: [വെള്ളിയാഴ്ച]
+
+- id: MB-2
+  intent: my_booking
+  title: caller says their number
+  setup:
+    bookings:
+      - {barber: Suresh, service: Shave, time: "12:00"}
+  turns:
+    - say: എന്റെ നമ്പർ ഒമ്പത് പൂജ്യം പൂജ്യം ഒന്ന് രണ്ട് ആണ്, ബുക്കിംഗ് ഉണ്ടോ എന്ന് നോക്കാമോ?
+      tools: [get_my_booking]
+  must_not:
+    reply_contains: [പൂജ്യം]
+
+- id: MB-3
+  intent: my_booking
+  title: hidden caller ID
+  caller: hidden
+  turns:
+    - say: ഞാൻ ബുക്ക് ചെയ്തിട്ടുണ്ടോ?
+      tools: [get_my_booking]
+      results:
+        get_my_booking: {error: caller_id_hidden}
+      reply_fixed: HIDDEN_CALLER_ID
+
+- id: MB-4
+  intent: my_booking
+  title: only a booking tomorrow
+  setup:
+    bookings:
+      - {barber: Anil, service: Haircut, day: 1, time: "18:00"}
+  turns:
+    - say: നാളെ എനിക്ക് ബുക്കിംഗ് ഉണ്ടോ?
+      tools: [get_my_booking]
+      reply_has: [നാളെ]

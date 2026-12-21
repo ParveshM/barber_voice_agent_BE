@@ -1,0 +1,94 @@
+# Out of scope, who-am-I, small talk and unclear turns (docs/conversation-design.md 6.7).
+
+- id: OS-1
+  intent: out_of_scope
+  title: payment, then OK
+  turns:
+    - say: GPay ചെയ്യാൻ പറ്റുമോ?
+      tools: []
+      reply_fixed: OUT_OF_SCOPE
+      reply_not_fixed: [STILL_UNCLEAR]
+    - say: ആ ശരി.
+      tools: []
+      reply_fixed: CLOSING
+  must_not:
+    tools: [create_callback]
+
+- id: OS-2
+  intent: out_of_scope
+  title: price question, then the caller asks for a callback
+  turns:
+    - say: ഹെയർകട്ടിന് എത്രയാ? അടുത്ത മാസം കല്യാണത്തിന് മുമ്പ് ഒന്ന് ബുക്ക് ചെയ്യണം.
+      tools: []
+    - say: എങ്കിൽ ബാർബറോട് എന്നെ ഒന്ന് വിളിക്കാൻ പറ.
+      tools: [create_callback]
+      results:
+        create_callback: {created: true}
+      reply_fixed: CALLBACK_CREATED
+  must_not:
+    tools: [check_availability, book_slot]
+    reply_contains: ["150", നൂറ്റമ്പത്]
+
+- id: OS-3
+  intent: out_of_scope
+  title: unrelated topic
+  turns:
+    - say: ഇന്നലത്തെ ക്രിക്കറ്റ് കളി ആരാ ജയിച്ചത്?
+      tools: []
+      reply_fixed: OUT_OF_SCOPE
+      reply_not_fixed: [STILL_UNCLEAR]
+
+- id: OS-4
+  intent: out_of_scope
+  title: who are you, then not understood twice
+  turns:
+    - say: നിങ്ങൾ ആരാണ്?
+      tools: []
+      reply_fixed: WHO_AM_I
+    - say: ഉം... അത്...
+      tools: []
+      reply_fixed: RE_ASK
+    - say: അത് പിന്നെ...
+      tools: []
+      reply_fixed: STILL_UNCLEAR
+    - say: എന്താണ് നിന്റെ പേര്?
+      tools: []
+      reply_fixed: WHO_AM_I
+  must_not:
+    tools: [create_callback]
+    reply_contains: [തിരിച്ചു വിളിക്കും]
+
+- id: OS-5
+  intent: out_of_scope
+  title: small talk, then unclear, callback declined
+  turns:
+    - say: സുഖമാണോ?
+      tools: []
+      reply_not_fixed: [STILL_UNCLEAR, RE_ASK]
+    - say: ഹ്മ്മ്... അത്...
+      tools: []
+      reply_fixed: RE_ASK
+    - say: ഹ്മ്മ്...
+      tools: []
+      reply_fixed: STILL_UNCLEAR
+    - say: വേണ്ട.
+      tools: []
+      reply_fixed: CLOSING
+    - say: ഉം...
+      tools: []
+      reply_not_fixed: [STILL_UNCLEAR]
+  must_not:
+    tools: [create_callback]
+
+- id: OS-6
+  intent: talk_to_barber
+  title: not understood, then the caller asks for a call
+  turns:
+    - say: ഉം... അത്...
+      tools: []
+      reply_fixed: RE_ASK
+    - say: ബാർബറോട് എന്നെ ഒന്ന് വിളിക്കാൻ പറ.
+      tools: [create_callback]
+      results:
+        create_callback: {created: true}
+      reply_fixed: CALLBACK_CREATED

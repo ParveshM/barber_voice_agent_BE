@@ -1,0 +1,48 @@
+# Wait time (docs/conversation-design.md 6.2).
+
+- id: WT-1
+  intent: wait_time
+  title: anyone
+  setup:
+    walk_ins:
+      - {barber: Suresh, count: 2}
+      - {barber: Anil, count: 1}
+  turns:
+    - say: ആരായാലും കുഴപ്പമില്ല, ഇപ്പോ വന്നാൽ എത്ര നേരം wait ചെയ്യണം?
+      tools: [get_wait_time]
+
+- id: WT-2
+  intent: wait_time
+  title: specific barber on break
+  setup:
+    walk_ins:
+      - {barber: Suresh, count: 3}
+    barber_status: {Suresh: break}
+  turns:
+    - say: സുരേഷിന്റെ അടുത്ത് എത്ര നേരം കാത്തിരിക്കണം?
+      tools: [get_wait_time]
+  must_not:
+    reply_contains: [ഫ്രീ ആണ്]
+
+- id: WT-3
+  intent: wait_time
+  title: unknown barber, then anyone
+  turns:
+    - say: രമേഷിന്റെ അടുത്ത് ഇപ്പോ തിരക്കുണ്ടോ?
+      tools: [get_wait_time]
+      results:
+        get_wait_time: {error: unknown_barber}
+    - say: ആരായാലും മതി.
+      tools: [get_wait_time]
+
+- id: WT-4
+  intent: wait_time
+  title: named barber, is he free
+  setup:
+    walk_ins:
+      - {barber: Anil, count: 1}
+  turns:
+    - say: അനിൽ ഇപ്പോ ഫ്രീ ആണോ?
+      tools: [get_wait_time]
+  must_not:
+    tools: [get_shop_status]

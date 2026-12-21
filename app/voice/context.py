@@ -25,6 +25,7 @@ class CallContext:
     failed_turns: int = 0  # consecutive turns the LLM could not finish
     last_reply: str = ""  # what the caller heard last turn (for reply guards)
     callback_declined: bool = False  # caller turned down a callback offer in this call
+    last_turn_asked: bool = False  # last reply asked the caller to clarify (a re-ask)
     checked_slots: dict[SlotKey, int] = field(default_factory=dict)
     # "YYYY-MM-DD HH:MM" → (booking id, turn it was read out)
     seen_bookings: dict[str, tuple[int, int]] = field(default_factory=dict)

@@ -106,3 +106,10 @@ def test_prompt_handles_small_talk_and_a_declined_callback() -> None:
     assert "സുഖം തന്നെ. എന്താ വേണ്ടത്?" in prompt
     assert 'never "unclear"' in prompt
     assert "If the caller says no" in prompt
+
+
+def test_prompt_escalates_after_own_question_and_keeps_named_barbers() -> None:
+    prompt = " ".join(_prompt().split())
+    assert "If you asked the caller a question" in prompt
+    assert "never create_callback" in prompt
+    assert "even if the name is not in the list" in prompt
