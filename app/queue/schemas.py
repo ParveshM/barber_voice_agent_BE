@@ -1,6 +1,6 @@
 """Pydantic schemas (DTOs) for the queue service and future REST/tool boundaries."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -44,6 +44,7 @@ class ShopSettingsDTO(BaseModel):
     lunch_end: str | None = None
     weekly_off_day: int | None = Field(default=None, ge=0, le=6)
     late_grace_minutes: int = Field(ge=0, le=180)
+    max_booking_days_ahead: int = Field(default=7, ge=0, le=30)
     updated_at: datetime
 
 
@@ -55,6 +56,7 @@ class ShopSettingsUpdate(_StrictInput):
     lunch_end: str | None = Field(default=None, pattern=HHMM_PATTERN)
     weekly_off_day: int | None = Field(default=None, ge=0, le=6)
     late_grace_minutes: int | None = Field(default=None, ge=0, le=180)
+    max_booking_days_ahead: int | None = Field(default=None, ge=0, le=30)
 
     @field_validator("timezone")
     @classmethod
@@ -95,6 +97,18 @@ class BarberUpdate(_StrictInput):
 
 class BarberStatusUpdate(_StrictInput):
     status: BarberStatus
+
+
+class BarberLeaveDTO(BaseModel):
+    barber_id: int = Field(ge=1)
+    date: date
+    reason: str | None = None
+    created_at: datetime
+
+
+class BarberLeaveCreate(_StrictInput):
+    date: date
+    reason: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class ServiceDTO(BaseModel):
@@ -219,3 +233,8 @@ class CallbackCreate(_StrictInput):
 class TimeSlotDTO(BaseModel):
     start_time: datetime
     end_time: datetime
+
+
+class BarberLeaveResult(BaseModel):
+    leave: BarberLeaveDTO
+    affected_bookings: list[BookingDTO]

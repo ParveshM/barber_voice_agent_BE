@@ -36,3 +36,6 @@ Thumbs.db
 
 # Spike results (raw model outputs)
 spikes/llm/results/
+
+# Typed-chat transcripts (local testing only)
+chats/

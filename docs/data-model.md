@@ -27,7 +27,16 @@ erDiagram
         text lunch_end
         int weekly_off_day
         int late_grace_minutes
+        int max_booking_days_ahead
         datetime updated_at
+    }
+
+    BARBER_LEAVES {
+        int id PK
+        int barber_id FK
+        date leave_date
+        text reason
+        datetime created_at
     }
 
     BARBERS {
@@ -94,6 +103,7 @@ erDiagram
     }
 
     BARBERS ||--o{ CUSTOMERS : "usual barber"
+    BARBERS ||--o{ BARBER_LEAVES : "is away on"
     CUSTOMERS ||--o{ QUEUE_ENTRIES : "places"
     BARBERS ||--o{ QUEUE_ENTRIES : "serves"
     SERVICES ||--o{ QUEUE_ENTRIES : "requested for"
@@ -120,6 +130,7 @@ Holds mutable shop-wide configuration so opening hours, lunch breaks, weekly off
 | `lunch_end` | `TEXT` | NULL | `NULL` | Optional lunch break end (`HH:MM`); must be paired with `lunch_start` |
 | `weekly_off_day` | `INTEGER` | NULL | `NULL` | Optional ISO-style weekday `0` (Monday) – `6` (Sunday); null means open all week |
 | `late_grace_minutes` | `INTEGER` | NOT NULL | `15` | Minutes after `booked_time` before a waiting booking may be marked `no_show` |
+| `max_booking_days_ahead` | `INTEGER` | NOT NULL | `7` | Bookings may fall on today up to today + this many days (`0` = today only). Added in migration `0002` |
 | `updated_at` | `DATETIME` | NOT NULL | UTC now | Updated on every `PATCH /shop/settings` |
 
 **Constraints & Indexes:**
@@ -128,6 +139,7 @@ Holds mutable shop-wide configuration so opening hours, lunch breaks, weekly off
 - `CHECK ((lunch_start IS NULL AND lunch_end IS NULL) OR (lunch_start IS NOT NULL AND lunch_end IS NOT NULL AND lunch_start < lunch_end))`
 - `CHECK (weekly_off_day IS NULL OR (weekly_off_day BETWEEN 0 AND 6))`
 - `CHECK (late_grace_minutes >= 0)`
+- `CHECK (max_booking_days_ahead BETWEEN 0 AND 30)`
 - `CHECK (open_time < close_time)`
 
 **Dynamic update rule:** Changes to `shop_settings` take effect immediately for subsequent status checks, slot finding, wait-time calculations, and no-show checks. Existing `queue_entries` are not retroactively cancelled if hours or grace periods change mid-day.
@@ -155,6 +167,37 @@ Represents the shop's barbers, their live availability status, and whether they 
 - `CHECK (active IN (0, 1))`
 - Index: `ix_barbers_active` on `(active)`
 - Partial unique index: `uq_barbers_active_name` on `(LOWER(name)) WHERE active = 1`
+
+`status` is today's live status. It only affects today: a barber who is `off` today can
+still be booked for a later day. Days away are recorded in `barber_leaves`.
+
+---
+
+### 2a. `barber_leaves`
+
+One shop-local day a barber is away (added in migration `0002`). Bookings and free slots
+for that barber on that day are refused (`barber_on_leave`); "anyone" bookings use the
+other barbers. Leave is configuration, not queue history, so removing a leave day deletes
+the row.
+
+**Who writes it:** Barber app via `POST /barbers/{id}/leave` and
+`DELETE /barbers/{id}/leave/{date}`.
+
+| Column | Type | Nullable | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | `INTEGER` | NOT NULL | auto | Primary key |
+| `barber_id` | `INTEGER` | NOT NULL | — | FK → `barbers.id` (`ON DELETE RESTRICT`) |
+| `leave_date` | `DATE` | NOT NULL | — | Shop-local date (`YYYY-MM-DD`) |
+| `reason` | `TEXT` | NULL | `NULL` | Optional, at most 80 characters; never shown to callers |
+| `created_at` | `DATETIME` | NOT NULL | UTC now | Creation timestamp |
+
+**Constraints & Indexes:**
+- `PRIMARY KEY (id)`
+- `UNIQUE (barber_id, leave_date)` (`uq_barber_leaves_barber_date`)
+- Index: `ix_barber_leaves_date` on `(leave_date)`
+
+Adding a leave day does not cancel existing bookings; the API returns them as
+`affected_bookings` so the barber can call those customers.
 
 ---
 
@@ -208,7 +251,7 @@ Known callers and walk-in customers keyed by phone number when available.
 
 ### 5. `queue_entries`
 
-Every same-day booking and walk-in in the shop queue. Append-only: rows are never deleted; lifecycle changes update `state` and timestamps.
+Every booking (today or up to `max_booking_days_ahead` days ahead) and walk-in in the shop queue. Today's queue, wait times, shop status and next-customer only use entries for today; later bookings wait for their day. Append-only: rows are never deleted; lifecycle changes update `state` and timestamps.
 
 **Who writes it:** `app.queue.service` (invoked by both the voice agent tools and the barber app REST routes).
 
@@ -219,7 +262,7 @@ Every same-day booking and walk-in in the shop queue. Append-only: rows are neve
 | `barber_id` | `INTEGER` | NULL | `NULL` | FK → `barbers.id`; `NULL` means `"anyone"` until a barber starts the entry |
 | `service_id` | `INTEGER` | NOT NULL | — | FK → `services.id` |
 | `type` | `TEXT` | NOT NULL | — | `'booked'` or `'walk_in'` |
-| `booked_time` | `DATETIME` | NULL | `NULL` | UTC timestamp of booked slot (required when `type = 'booked'`, must be today in shop timezone; `NULL` for `walk_in`) |
+| `booked_time` | `DATETIME` | NULL | `NULL` | UTC timestamp of booked slot (required when `type = 'booked'`, its shop-local date must be between today and today + `max_booking_days_ahead`; `NULL` for `walk_in`) |
 | `duration_minutes` | `INTEGER` | NOT NULL | — | Snapshotted from `services.duration_minutes` at creation time so later service edits don't alter existing entries |
 | `price_inr` | `INTEGER` | NOT NULL | — | Snapshotted from `services.price_inr` at creation time |
 | `state` | `TEXT` | NOT NULL | `'waiting'` | `'waiting'`, `'in_progress'`, `'done'`, `'cancelled'`, `'no_show'` |
@@ -241,7 +284,7 @@ Every same-day booking and walk-in in the shop queue. Append-only: rows are neve
 - Index: `ix_queue_entries_barber_state` on `(barber_id, state, booked_time)`
 - Index: `ix_queue_entries_customer_state` on `(customer_id, state)`
 
-**Duplicate-booking rule:** Before inserting a `booked` entry, `app.queue.service` checks inside `BEGIN IMMEDIATE` for an existing active (`state IN ('waiting', 'in_progress')`) booking for the same `customer_id` and `barber_id` (including `barber_id IS NULL`) today in the shop timezone, and returns the existing record instead of creating a duplicate.
+**Duplicate-booking rule:** Before inserting a `booked` entry, `app.queue.service` checks inside `BEGIN IMMEDIATE` for an existing active (`state IN ('waiting', 'in_progress')`) booking for the same `customer_id` and `barber_id` (including `barber_id IS NULL`) on the same shop-local day as the new booking, and returns the existing record instead of creating a duplicate.
 
 ---
 

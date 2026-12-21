@@ -1,10 +1,16 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.queue.errors import NotTodayError, ShopClosedError, ValidationError
+from app.queue.errors import (
+    NotTodayError,
+    ShopClosedError,
+    TooFarAheadError,
+    ValidationError,
+)
 from app.queue.rules import (
+    barbers_available_on,
     check_slot_available,
     estimate_wait_times,
     evaluate_shop_status,
@@ -144,14 +150,20 @@ def test_find_expired_no_show_ids_respects_grace_period() -> None:
     assert find_expired_no_show_ids(busy_entries, 15, _ist_utc(2026, 12, 13, 10, 20)) == []
 
 
-def test_validate_booking_window_enforces_today_hours_and_lunch() -> None:
-    settings = _settings()
-    now = _ist_utc(2026, 12, 13, 10, 0)
+def test_validate_booking_window_enforces_date_range_hours_and_lunch() -> None:
+    settings = _settings()  # max_booking_days_ahead defaults to 7
+    now = _ist_utc(2026, 12, 13, 10, 0)  # Sunday
 
     validate_booking_window(settings, _ist_utc(2026, 12, 13, 11, 0), 30, now)
+    validate_booking_window(settings, _ist_utc(2026, 12, 14, 10, 0), 30, now)  # tomorrow
+    validate_booking_window(settings, _ist_utc(2026, 12, 16, 9, 0), 30, now)  # 3 days ahead
+    validate_booking_window(settings, _ist_utc(2026, 12, 20, 18, 0), 30, now)  # today + 7
+
+    with pytest.raises(TooFarAheadError):
+        validate_booking_window(settings, _ist_utc(2026, 12, 21, 10, 0), 30, now)  # today + 8
 
     with pytest.raises(NotTodayError):
-        validate_booking_window(settings, _ist_utc(2026, 12, 14, 10, 0), 30, now)
+        validate_booking_window(settings, _ist_utc(2026, 12, 12, 10, 0), 30, now)  # yesterday
 
     with pytest.raises(ValidationError):
         validate_booking_window(settings, _ist_utc(2026, 12, 13, 9, 30), 30, now)
@@ -261,3 +273,62 @@ def test_pick_next_entry_for_barber_enforces_booked_first_and_starts_walkin_when
     picked_walkin = pick_next_entry_for_barber(1, [early_walkin, later_booking], now)
     assert picked_walkin is not None
     assert picked_walkin.id == 1
+
+
+def test_validate_booking_window_uses_the_booking_dates_weekday_and_lunch() -> None:
+    settings = _settings()  # weekly off is Tuesday
+    now = _ist_utc(2026, 12, 13, 10, 0)  # Sunday: not the off day
+
+    with pytest.raises(ShopClosedError):
+        validate_booking_window(settings, _ist_utc(2026, 12, 15, 11, 0), 30, now)  # Tuesday
+    with pytest.raises(ShopClosedError):
+        validate_booking_window(settings, _ist_utc(2026, 12, 16, 13, 15), 30, now)  # lunch
+    with pytest.raises(ShopClosedError):
+        validate_booking_window(settings, _ist_utc(2026, 12, 16, 8, 30), 30, now)  # before open
+
+    on_off_day = _ist_utc(2026, 12, 15, 10, 0)  # today is Tuesday: tomorrow is bookable
+    validate_booking_window(settings, _ist_utc(2026, 12, 16, 10, 0), 30, on_off_day)
+
+
+def test_validate_booking_window_today_only_when_max_days_is_zero() -> None:
+    settings = _settings(max_booking_days_ahead=0)
+    now = _ist_utc(2026, 12, 13, 10, 0)
+    validate_booking_window(settings, _ist_utc(2026, 12, 13, 11, 0), 30, now)
+    with pytest.raises(TooFarAheadError):
+        validate_booking_window(settings, _ist_utc(2026, 12, 14, 10, 0), 30, now)
+
+
+def test_barbers_available_on_honours_leave_and_todays_status_only_today() -> None:
+    barbers = [
+        BarberDTO(id=1, name="B1", status="open", active=True),
+        BarberDTO(id=2, name="B2", status="off", active=True),
+        BarberDTO(id=3, name="B3", status="open", active=False),
+    ]
+    today, tomorrow = date(2026, 12, 13), date(2026, 12, 14)
+
+    on_today = barbers_available_on(barbers, today, today, set())
+    assert [(b.id, b.status) for b in on_today] == [(1, "open"), (2, "off")]
+
+    on_tomorrow = barbers_available_on(barbers, tomorrow, today, {1})
+    assert [(b.id, b.status) for b in on_tomorrow] == [(2, "open")]  # off today, open tomorrow
+
+
+def test_find_free_slots_on_a_future_date_starts_at_opening_and_skips_off_days() -> None:
+    settings = _settings(close_time="11:00", lunch_start=None, lunch_end=None)
+    now = _ist_utc(2026, 12, 13, 10, 20)
+    barbers = [BarberDTO(id=1, name="B1", status="open", active=True)]
+    tomorrow_entry = _entry(1, barber_id=1, booked_time=_ist_utc(2026, 12, 14, 9, 30))
+
+    today_slots = find_free_slots(settings, barbers, [tomorrow_entry], 30, now, step_minutes=30)
+    assert [s.start_time for s in today_slots] == [_ist_utc(2026, 12, 13, 10, 30)]
+
+    tomorrow = find_free_slots(
+        settings, barbers, [tomorrow_entry], 30, now, step_minutes=30, on_date=date(2026, 12, 14)
+    )
+    assert [s.start_time for s in tomorrow] == [
+        _ist_utc(2026, 12, 14, 9, 0),
+        _ist_utc(2026, 12, 14, 10, 0),
+        _ist_utc(2026, 12, 14, 10, 30),
+    ]
+    assert find_free_slots(settings, barbers, [], 30, now, on_date=date(2026, 12, 15)) == []
+    assert find_free_slots(settings, barbers, [], 30, now, on_date=date(2026, 12, 21)) == []

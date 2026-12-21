@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from app.queue.errors import (
     NotTodayError,
     ShopClosedError,
+    TooFarAheadError,
     ValidationError,
 )
 from app.queue.schemas import (
@@ -44,13 +45,53 @@ def _local_datetime(local_date: date, local_time: time, tz: ZoneInfo) -> datetim
     return datetime.combine(local_date, local_time, tzinfo=tz)
 
 
+def local_today(now: datetime, timezone_name: str) -> date:
+    """The shop-local calendar date of `now`."""
+    return ensure_utc(now).astimezone(ZoneInfo(timezone_name)).date()
+
+
+def local_day_bounds_utc(day: date, timezone_name: str) -> tuple[datetime, datetime]:
+    """Return (start_of_day_utc, start_of_next_day_utc) for a shop-local date."""
+    tz = ZoneInfo(timezone_name)
+    start_local = datetime.combine(day, time.min, tzinfo=tz)
+    end_local = datetime.combine(day + timedelta(days=1), time.min, tzinfo=tz)
+    return start_local.astimezone(UTC), end_local.astimezone(UTC)
+
+
 def local_date_bounds_utc(now: datetime, timezone_name: str) -> tuple[datetime, datetime]:
     """Return (start_of_today_utc, start_of_tomorrow_utc) in the shop's timezone."""
-    tz = ZoneInfo(timezone_name)
-    local_today = ensure_utc(now).astimezone(tz).date()
-    start_local = datetime.combine(local_today, time.min, tzinfo=tz)
-    end_local = start_local + timedelta(days=1)
-    return start_local.astimezone(UTC), end_local.astimezone(UTC)
+    return local_day_bounds_utc(local_today(now, timezone_name), timezone_name)
+
+
+def last_bookable_day(settings: ShopSettingsDTO, now: datetime) -> date:
+    """Last shop-local date a booking may fall on (today + max_booking_days_ahead)."""
+    return local_today(now, settings.timezone) + timedelta(days=settings.max_booking_days_ahead)
+
+
+def is_weekly_off(settings: ShopSettingsDTO, day: date) -> bool:
+    return settings.weekly_off_day is not None and day.weekday() == settings.weekly_off_day
+
+
+def barbers_available_on(
+    barbers: Sequence[BarberDTO],
+    on_date: date,
+    today: date,
+    leave_barber_ids: set[int],
+) -> list[BarberDTO]:
+    """Barbers who can take bookings on `on_date`.
+
+    Active and not on leave that day. Today's live status (`off`) only matters for today;
+    on a later day every such barber counts as open, because status is set each morning.
+    """
+    available: list[BarberDTO] = []
+    for barber in barbers:
+        if not barber.active or barber.id in leave_barber_ids:
+            continue
+        if on_date == today:
+            available.append(barber)
+        else:
+            available.append(barber.model_copy(update={"status": "open"}))
+    return available
 
 
 def validate_shop_settings_values(
@@ -230,7 +271,8 @@ def validate_booking_window(
     duration_minutes: int,
     now: datetime,
 ) -> None:
-    """Ensure a booking slot is today, not in the past, and inside open non-lunch hours."""
+    """Ensure a slot is between today and the last bookable day, not in the past, and
+    inside that day's open non-lunch hours (and not on the weekly off day)."""
     tz = ZoneInfo(settings.timezone)
     now_utc = ensure_utc(now)
     slot_start = ensure_utc(booked_time)
@@ -239,27 +281,30 @@ def validate_booking_window(
     local_now = now_utc.astimezone(tz)
     local_start = slot_start.astimezone(tz)
     local_end = slot_end.astimezone(tz)
+    day = local_start.date()
 
-    if local_start.date() != local_now.date():
-        raise NotTodayError("Bookings are only allowed for today")
+    if day < local_now.date():
+        raise NotTodayError("Booked date is in the past")
+
+    if day > last_bookable_day(settings, now_utc):
+        raise TooFarAheadError(
+            f"Bookings are only allowed up to {settings.max_booking_days_ahead} days ahead"
+        )
 
     if slot_start < now_utc:
         raise ValidationError("Booked time cannot be in the past")
 
-    if (
-        settings.weekly_off_day is not None
-        and local_now.date().weekday() == settings.weekly_off_day
-    ):
+    if is_weekly_off(settings, day):
         raise ShopClosedError("Shop is closed for weekly off day")
 
-    open_dt = _local_datetime(local_now.date(), parse_hhmm(settings.open_time), tz)
-    close_dt = _local_datetime(local_now.date(), parse_hhmm(settings.close_time), tz)
+    open_dt = _local_datetime(day, parse_hhmm(settings.open_time), tz)
+    close_dt = _local_datetime(day, parse_hhmm(settings.close_time), tz)
     if local_start < open_dt or local_end > close_dt:
         raise ShopClosedError("Requested slot is outside shop opening hours")
 
     if settings.lunch_start is not None and settings.lunch_end is not None:
-        lunch_s = _local_datetime(local_now.date(), parse_hhmm(settings.lunch_start), tz)
-        lunch_e = _local_datetime(local_now.date(), parse_hhmm(settings.lunch_end), tz)
+        lunch_s = _local_datetime(day, parse_hhmm(settings.lunch_start), tz)
+        lunch_e = _local_datetime(day, parse_hhmm(settings.lunch_end), tz)
         if _intervals_overlap(local_start, local_end, lunch_s, lunch_e):
             raise ShopClosedError("Requested slot overlaps the lunch break")
 
@@ -333,17 +378,23 @@ def find_free_slots(
     now: datetime,
     target_barber_id: int | None = None,
     step_minutes: int = 15,
+    on_date: date | None = None,
 ) -> list[TimeSlotDTO]:
-    """Return available same-day booking slots at `step_minutes` intervals."""
+    """Return available booking slots on `on_date` (default today) at `step_minutes` steps.
+
+    `barbers` must already be the barbers available that day (see `barbers_available_on`).
+    """
     if step_minutes <= 0 or duration_minutes <= 0:
         raise ValidationError("step_minutes and duration_minutes must be positive")
 
     tz = ZoneInfo(settings.timezone)
     now_utc = ensure_utc(now)
     local_now = now_utc.astimezone(tz)
-    local_date = local_now.date()
+    local_date = on_date if on_date is not None else local_now.date()
 
-    if settings.weekly_off_day is not None and local_date.weekday() == settings.weekly_off_day:
+    if local_date < local_now.date() or local_date > last_bookable_day(settings, now_utc):
+        return []
+    if is_weekly_off(settings, local_date):
         return []
 
     open_dt = _local_datetime(local_date, parse_hhmm(settings.open_time), tz)
@@ -365,7 +416,7 @@ def find_free_slots(
         candidate_utc = cursor.astimezone(UTC)
         try:
             validate_booking_window(settings, candidate_utc, duration_minutes, now_utc)
-        except (ShopClosedError, NotTodayError, ValidationError):
+        except (ShopClosedError, NotTodayError, TooFarAheadError, ValidationError):
             cursor += step
             continue
 

@@ -54,6 +54,7 @@ source = { editable = "." }
 dependencies = [
     { name = "alembic" },
     { name = "fastapi" },
+    { name = "google-genai" },
     { name = "pydantic-settings" },
     { name = "sqlalchemy" },
     { name = "tzdata" },
@@ -68,14 +69,12 @@ dev = [
     { name = "pyyaml" },
     { name = "ruff" },
 ]
-spike = [
-    { name = "google-genai" },
-]
 
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.14" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "google-genai", specifier = ">=3.12" },
     { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "sqlalchemy", specifier = ">=2.0" },
     { name = "tzdata", specifier = ">=2024.1" },
@@ -90,7 +89,6 @@ dev = [
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.8" },
 ]
-spike = [{ name = "google-genai", specifier = ">=3.12.0" }]
 
 [[package]]
 name = "certifi"

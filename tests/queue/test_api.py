@@ -294,3 +294,83 @@ def test_phone_masking_filter_redacts_access_logs() -> None:
     rendered = record.getMessage()
     assert "9876543210" not in rendered
     assert "3210" in rendered
+
+
+def test_future_booking_leave_and_bookings_by_date_api(
+    api_client: tuple[TestClient, dict[str, str], _Clock],
+) -> None:
+    client, headers, _clock = api_client  # today is Sunday 2026-12-13
+    friday = "2026-12-18"
+
+    assert client.get("/barbers/1/leave").status_code == 401
+    assert client.post("/barbers/1/leave", json={"date": friday}).status_code == 401
+    assert client.delete(f"/barbers/1/leave/{friday}").status_code == 401
+    assert client.get("/queue/bookings").status_code == 401
+
+    tomorrow = client.post(
+        "/queue/bookings",
+        headers=headers,
+        json={
+            "customer_phone": "+910000000001",
+            "barber_id": 2,
+            "service_id": 1,
+            "booked_time": _ist_iso(16, 0, day=14),
+        },
+    )
+    assert tomorrow.status_code == 201
+
+    too_far = client.post(
+        "/queue/bookings",
+        headers=headers,
+        json={
+            "customer_phone": "+910000000001",
+            "barber_id": 1,
+            "service_id": 1,
+            "booked_time": _ist_iso(10, 0, day=21),
+        },
+    )
+    assert too_far.status_code == 409
+    assert too_far.json()["error"]["code"] == "too_far_ahead"
+
+    assert client.get("/queue", headers=headers).json() == []
+    by_date = client.get("/queue/bookings", headers=headers, params={"date": "2026-12-14"})
+    assert [b["id"] for b in by_date.json()] == [tomorrow.json()["id"]]
+    assert client.get("/queue/bookings", headers=headers).json() == []
+
+    on_friday = client.post(
+        "/queue/bookings",
+        headers=headers,
+        json={
+            "customer_phone": "+910000000002",
+            "barber_id": 1,
+            "service_id": 1,
+            "booked_time": _ist_iso(11, 0, day=18),
+        },
+    )
+    leave = client.post("/barbers/1/leave", headers=headers, json={"date": friday})
+    assert leave.status_code == 201
+    body = leave.json()
+    assert body["leave"]["date"] == friday
+    assert [b["id"] for b in body["affected_bookings"]] == [on_friday.json()["id"]]
+
+    blocked = client.post(
+        "/queue/bookings",
+        headers=headers,
+        json={
+            "customer_phone": "+910000000003",
+            "barber_id": 1,
+            "service_id": 1,
+            "booked_time": _ist_iso(15, 0, day=18),
+        },
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "barber_on_leave"
+
+    listed = client.get("/barbers/1/leave", headers=headers)
+    assert [item["date"] for item in listed.json()] == [friday]
+    assert client.delete(f"/barbers/1/leave/{friday}", headers=headers).status_code == 204
+    assert client.delete(f"/barbers/1/leave/{friday}", headers=headers).status_code == 404
+    assert client.get("/barbers/1/leave", headers=headers).json() == []
+    assert (
+        client.get("/queue/bookings", headers=headers, params={"date": "nope"}).status_code == 422
+    )

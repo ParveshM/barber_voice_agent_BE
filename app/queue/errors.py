@@ -26,7 +26,17 @@ class SlotTakenError(QueueError):
 
 
 class NotTodayError(QueueError):
+    """The booking date is in the past (code kept from the today-only contract)."""
+
     code = "not_today"
+
+
+class TooFarAheadError(QueueError):
+    code = "too_far_ahead"
+
+
+class BarberOnLeaveError(QueueError):
+    code = "barber_on_leave"
 
 
 class ShopClosedError(QueueError):

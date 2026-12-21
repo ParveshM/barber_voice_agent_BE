@@ -39,6 +39,7 @@ def test_alembic_upgrade_downgrade_and_schema_parity(tmp_path: Path) -> None:
         inspector = inspect(engine)
         assert set(inspector.get_table_names()) == {
             "alembic_version",
+            "barber_leaves",
             "barbers",
             "callbacks",
             "customers",

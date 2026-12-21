@@ -3,6 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AppEnv = Literal["local", "staging", "production"]
@@ -10,7 +11,8 @@ LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # hide_input_in_errors: a validation error must never print secrets read from the env.
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", hide_input_in_errors=True)
 
     app_env: AppEnv
     log_level: LogLevel
@@ -18,6 +20,13 @@ class Settings(BaseSettings):
     barber_pin: str = ""
     auth_secret: str = ""
     token_ttl_seconds: int = 86400
+    # Agent LLM (ADR-003). The key is only required when the agent is actually used.
+    llm_provider: Literal["gemini"] = "gemini"
+    llm_model: str = "gemini-3.5-flash-lite"
+    llm_api_key: SecretStr = SecretStr("")
+    # The Gemini API rejects deadlines under 10 s. The voice pipeline (M4) needs its own,
+    # shorter "too slow" limit for callers.
+    llm_timeout_seconds: float = Field(default=10.0, ge=10)
 
     @property
     def docs_enabled(self) -> bool:

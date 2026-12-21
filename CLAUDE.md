@@ -16,7 +16,7 @@ Voice libraries (Pipecat, speech providers, Ollama clients) change fast. Before 
 
 # 1. Product
 
-The AI receptionist answers every call forwarded from the shop number and handles same-day queue questions in Malayalam, including the English words callers use.
+The AI receptionist answers every call forwarded from the shop number and handles queue and booking questions in Malayalam, including the English words callers use.
 
 Build only:
 
@@ -34,16 +34,19 @@ Build only:
 v1 Must stories:
 
 - A caller asks if the shop is open or busy and gets a correct answer in Malayalam.
-- A caller books a slot **today** with a specific barber or anyone.
+- A caller books a slot **today or up to 7 days ahead** (`shop_settings.max_booking_days_ahead`) with a specific barber or anyone.
 - A caller cancels their booking.
-- A barber sets Open, Break or Off in one tap.
+- A barber sets Open, Break or Off in one tap, and marks leave days ahead.
 - A barber adds a walk-in and moves to the next customer in one tap.
 - A barber sees who needs a call back.
 - Every call goes to the AI; a caller who asks for the barber gets a call back.
 
 Should: returning callers greeted by name and given their usual barber; reminder before a booking.
 
-Won't (v1): bookings for other days, payments, WhatsApp, multiple shops.
+Won't (v1): bookings beyond the booking window, payments, WhatsApp, multiple shops.
+
+Scope change (2026-12-21, decided by the user): bookings up to 7 days ahead and barber
+leave days moved into v1 (was: "Won't: bookings for other days").
 
 Do not overbuild.
 
@@ -284,15 +287,16 @@ Core tables:
 
 - `shop_settings` (single-row dynamic shop settings)
 - `barbers`
+- `barber_leaves`
 - `services`
 - `customers`
 - `queue_entries`
 - `callbacks`
 - `call_logs`
 
-`shop_settings` stores (single row, `id = 1`): timezone, opening hours (`open_time`, `close_time`), optional lunch break (`lunch_start`, `lunch_end`), optional weekly off day, late grace minutes.
+`shop_settings` stores (single row, `id = 1`): timezone, opening hours (`open_time`, `close_time`), optional lunch break (`lunch_start`, `lunch_end`), optional weekly off day, late grace minutes, booking window (`max_booking_days_ahead`, default 7).
 
-Each barber stores: name, status (open / break / off), active flag.
+Each barber stores: name, status (open / break / off, today only), active flag. Each barber leave stores: barber, shop-local date, optional reason.
 
 Each service stores: name, duration in minutes, price (`price_inr`), active flag.
 
@@ -304,7 +308,7 @@ Each queue entry stores:
 - barber reference (or null for "anyone")
 - service reference
 - type (booked / walk-in)
-- booked time (for bookings, today only)
+- booked time (for bookings, today up to today + `max_booking_days_ahead`)
 - snapshotted `duration_minutes` and `price_inr` from creation time
 - state (waiting / in progress / done / cancelled / no-show)
 - created, started and finished timestamps
@@ -346,7 +350,7 @@ This is the canonical flow for one call. Browser test calls (M4) and phone calls
 
 ## Shared pipeline rules
 
-- **Fallback rule** — if the AI is down, confused after one retry, or too slow, create a callback and end the call politely. A caller is never left in silence. If the system is down, calls must still ring the barber's phone.
+- **Fallback rule** — if the AI fails a turn (down, too slow, no answer), the caller is asked to say it again and the AI gets another go; a second failed turn in a row creates a callback and ends the call politely. Otherwise a callback is created only when the caller asks for one (or for the barber), or agrees to one after the agent still cannot understand after one re-ask. A caller is never left in silence. If the system is down, calls must still ring the barber's phone.
 - **Tool-only rule** — never state a time, wait, status or booking not returned by a tool call in this conversation.
 - **Latency logging** — record STT, LLM and TTS delay per turn with the call ID.
 
@@ -356,7 +360,7 @@ The agent must never:
 
 - guess a time, price, wait or availability
 - take the caller's phone number from speech or the LLM
-- book for another day (v1)
+- book a day outside the booking window, or work out a date itself (dates come from the calendar the code puts in the prompt)
 - discuss payments or anything outside the intents in section 11
 - save a booking without confirming it out loud
 - reveal other customers' details
@@ -371,7 +375,7 @@ Queue history is append-only: change entry state, never delete entries. Barbers 
 
 Cancel sets state to `cancelled`; late bookings past the grace period become `no-show`.
 
-Do not create duplicate active bookings for the same caller and barber today; return the existing booking instead.
+Do not create duplicate active bookings for the same caller and barber on the same day; return the existing booking instead.
 
 All writes happen inside a transaction so the barber app and the agent cannot double-book the same slot.
 
@@ -383,11 +387,11 @@ Supported intents:
 
 - shop status (open, busy, break, off)
 - wait time (per barber or anyone)
-- book (today, specific barber or anyone)
+- book (today or a day in the booking window, specific barber or anyone)
 - cancel
 - my booking
 - talk to barber (creates a callback)
-- out of scope (polite reply, offer a callback)
+- out of scope (short polite reply saying only what the caller needs; no callback unless the caller asks)
 
 Write 3 sample Malayalam dialogues per intent in `docs/`, including one where something goes wrong. Each becomes eval cases.
 
@@ -411,12 +415,12 @@ Validate every tool call's arguments with Pydantic before calling the queue serv
 
 Reject and re-ask once when:
 
-- the time is unclear or not today
+- the day or time is unclear, or the day is outside the booking window
 - the barber name does not match a known barber
 - the service does not match a known service
 - two conflicting requests are in one sentence
 
-After one failed re-ask, offer a callback.
+After one failed re-ask, offer a callback (created only after the caller's yes).
 
 Booking confirmations repeat barber, time and service back to the caller and wait for a yes.
 
@@ -589,6 +593,7 @@ Canonical list lives in `.env.example` (names and placeholders only). Real `.env
 | `BARBER_PIN` | PIN for barber app login |
 | `AUTH_SECRET` | Optional HMAC signing secret for session tokens (ephemeral if unset) |
 | `LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` | Agent model per ADR-003: `gemini` / `gemini-3.5-flash-lite` / Gemini API key (secret) |
+| `LLM_TIMEOUT_SECONDS` | Seconds before an LLM call fails over to a callback (default and Gemini minimum: 10) |
 | `STT_PROVIDER` / `TTS_PROVIDER` / provider keys | Speech providers (per ADR-002) |
 | `ASTERISK_*` | Telephony bridge settings |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Alerts |

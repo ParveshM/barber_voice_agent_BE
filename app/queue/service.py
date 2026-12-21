@@ -1,7 +1,7 @@
 """Public queue service interface used by REST routes and voice agent tools."""
 
 from collections.abc import Callable, Sequence
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -14,14 +14,22 @@ from app.queue.db import (
     write_session,
 )
 from app.queue.errors import (
+    BarberOnLeaveError,
     ConflictError,
     NotFoundError,
+    NotTodayError,
+    QueueError,
     ShopClosedError,
     SlotTakenError,
+    TooFarAheadError,
+    ValidationError,
 )
 from app.queue.schemas import (
     BarberCreate,
     BarberDTO,
+    BarberLeaveCreate,
+    BarberLeaveDTO,
+    BarberLeaveResult,
     BarberStatusUpdate,
     BarberUpdate,
     BookingCreate,
@@ -41,6 +49,33 @@ from app.queue.schemas import (
     WaitTimeDTO,
     WalkInCreate,
 )
+
+# Public interface of the queue module. Other modules (app.voice) import only from here.
+__all__ = [
+    "BarberDTO",
+    "BarberLeaveDTO",
+    "BarberOnLeaveError",
+    "BookingCreate",
+    "BookingDTO",
+    "CallbackCreate",
+    "CallbackDTO",
+    "ConflictError",
+    "NotFoundError",
+    "NotTodayError",
+    "QueueError",
+    "QueueService",
+    "ServiceDTO",
+    "ShopClosedError",
+    "ShopSettingsDTO",
+    "ShopStatusDTO",
+    "SlotTakenError",
+    "TimeSlotDTO",
+    "TooFarAheadError",
+    "ValidationError",
+    "WaitTimeDTO",
+    "create_queue_service",
+    "utc_now",
+]
 
 
 class QueueService:
@@ -66,6 +101,14 @@ class QueueService:
         return repository.to_shop_settings_dto(row)
 
     @staticmethod
+    def _today_entries(
+        session: Session, settings: ShopSettingsDTO, now: datetime
+    ) -> list[QueueEntryDTO]:
+        """Today's active queue: bookings for later days never count here."""
+        _, end_of_today = rules.local_date_bounds_utc(now, settings.timezone)
+        return repository.list_active_queue_entries(session, before_utc=end_of_today)
+
+    @staticmethod
     def _expire_no_shows_in_tx(
         session: Session,
         settings: ShopSettingsDTO,
@@ -73,7 +116,8 @@ class QueueService:
         *,
         barbers: Sequence[BarberDTO] | None = None,
     ) -> list[QueueEntryDTO]:
-        active = repository.list_active_queue_entries(session)
+        """Mark today's late bookings no-show; return today's remaining active entries."""
+        active = QueueService._today_entries(session, settings, now)
         resolved_barbers = (
             barbers
             if barbers is not None
@@ -130,6 +174,11 @@ class QueueService:
                 if "late_grace_minutes" in fields and data.late_grace_minutes is not None
                 else row.late_grace_minutes
             )
+            new_max_days = (
+                data.max_booking_days_ahead
+                if "max_booking_days_ahead" in fields and data.max_booking_days_ahead is not None
+                else row.max_booking_days_ahead
+            )
 
             rules.validate_shop_settings_values(
                 timezone_name=new_timezone,
@@ -148,6 +197,7 @@ class QueueService:
             row.lunch_end = new_lunch_end
             row.weekly_off_day = new_off_day
             row.late_grace_minutes = new_grace
+            row.max_booking_days_ahead = new_max_days
             row.updated_at = now
             session.flush()
             return repository.to_shop_settings_dto(row)
@@ -158,7 +208,7 @@ class QueueService:
             settings = self._require_settings(session)
             barbers = [repository.to_barber_dto(b) for b in repository.list_barbers(session)]
             active = self._filter_unexpired(
-                repository.list_active_queue_entries(session),
+                self._today_entries(session, settings, now),
                 settings.late_grace_minutes,
                 now,
                 barbers=barbers,
@@ -293,7 +343,7 @@ class QueueService:
                 raise NotFoundError(f"Barber {barber_id} not found")
             barbers = [repository.to_barber_dto(b) for b in repository.list_barbers(session)]
             unexpired = self._filter_unexpired(
-                repository.list_active_queue_entries(session),
+                self._today_entries(session, settings, now),
                 settings.late_grace_minutes,
                 now,
                 barbers=barbers,
@@ -315,7 +365,7 @@ class QueueService:
 
             barbers = [repository.to_barber_dto(b) for b in repository.list_barbers(session)]
             active = self._filter_unexpired(
-                repository.list_active_queue_entries(session),
+                self._today_entries(session, settings, now),
                 settings.late_grace_minutes,
                 now,
                 barbers=barbers,
@@ -329,8 +379,14 @@ class QueueService:
             )
 
     def find_free_slots(
-        self, *, service_id: int, barber_id: int | None = None, step_minutes: int = 15
+        self,
+        *,
+        service_id: int,
+        barber_id: int | None = None,
+        step_minutes: int = 15,
+        on_date: date | None = None,
     ) -> list[TimeSlotDTO]:
+        """Free booking slots on `on_date` (default today), honouring leave days."""
         now = self._now()
         with read_session(self._session_factory) as session:
             settings = self._require_settings(session)
@@ -347,6 +403,8 @@ class QueueService:
                     raise ConflictError("Barber is inactive")
 
             barbers = [repository.to_barber_dto(b) for b in repository.list_barbers(session)]
+            today = rules.local_today(now, settings.timezone)
+            day = on_date if on_date is not None else today
             active = self._filter_unexpired(
                 repository.list_active_queue_entries(session),
                 settings.late_grace_minutes,
@@ -355,12 +413,15 @@ class QueueService:
             )
             return rules.find_free_slots(
                 settings=settings,
-                barbers=barbers,
+                barbers=rules.barbers_available_on(
+                    barbers, day, today, repository.barber_ids_on_leave(session, day)
+                ),
                 active_entries=active,
                 duration_minutes=service.duration_minutes,
                 now=now,
                 target_barber_id=barber_id,
                 step_minutes=step_minutes,
+                on_date=day,
             )
 
     # --- Queue writes (serialized via BEGIN IMMEDIATE) ---
@@ -369,7 +430,11 @@ class QueueService:
         now = self._now()
         with write_session(self._session_factory) as session:
             settings = self._require_settings(session)
-            active_entries = self._expire_no_shows_in_tx(session, settings, now)
+            self._expire_no_shows_in_tx(session, settings, now)
+            booked_utc = rules.ensure_utc(data.booked_time)
+            today = rules.local_today(now, settings.timezone)
+            day = rules.local_today(booked_utc, settings.timezone)
+            on_leave = repository.barber_ids_on_leave(session, day)
 
             service = repository.get_service(session, data.service_id)
             if service is None:
@@ -383,7 +448,9 @@ class QueueService:
                     raise NotFoundError(f"Barber {data.barber_id} not found")
                 if not barber.active:
                     raise ConflictError("Selected barber is inactive")
-                if barber.status == "off":
+                if barber.id in on_leave:
+                    raise BarberOnLeaveError(f"Selected barber is on leave on {day.isoformat()}")
+                if day == today and barber.status == "off":
                     raise ConflictError("Selected barber is currently off")
 
             customer = repository.get_or_create_customer(
@@ -393,7 +460,7 @@ class QueueService:
                 now=now,
             )
 
-            day_start, day_end = rules.local_date_bounds_utc(now, settings.timezone)
+            day_start, day_end = rules.local_day_bounds_utc(day, settings.timezone)
             existing = repository.find_duplicate_active_booking(
                 session,
                 customer_id=customer.id,
@@ -404,13 +471,12 @@ class QueueService:
             if existing is not None:
                 return existing
 
-            booked_utc = rules.ensure_utc(data.booked_time)
             rules.validate_booking_window(settings, booked_utc, service.duration_minutes, now)
 
             barbers = [repository.to_barber_dto(b) for b in repository.list_barbers(session)]
             if not rules.check_slot_available(
-                barbers=barbers,
-                active_entries=active_entries,
+                barbers=rules.barbers_available_on(barbers, day, today, on_leave),
+                active_entries=repository.list_active_queue_entries(session),
                 booked_time=booked_utc,
                 duration_minutes=service.duration_minutes,
                 now=now,
@@ -438,22 +504,26 @@ class QueueService:
         with read_session(self._session_factory) as session:
             settings = self._require_settings(session)
             barbers = [repository.to_barber_dto(b) for b in repository.list_barbers(session)]
-            day_start, day_end = rules.local_date_bounds_utc(now, settings.timezone)
-            bookings = repository.list_bookings_by_phone(
-                session,
-                phone=phone,
-                day_start_utc=day_start,
-                day_end_utc=day_end,
-            )
+            day_start, _ = rules.local_date_bounds_utc(now, settings.timezone)
+            bookings = repository.list_active_bookings(session, from_utc=day_start, phone=phone)
             expired_ids = set(
                 rules.find_expired_no_show_ids(
-                    repository.list_active_queue_entries(session),
+                    self._today_entries(session, settings, now),
                     settings.late_grace_minutes,
                     now,
                     barbers=barbers,
                 )
             )
             return [b for b in bookings if b.id not in expired_ids]
+
+    def list_bookings_on(self, on_date: date | None = None) -> list[BookingDTO]:
+        """Active bookings for one shop-local day (default today), by time."""
+        now = self._now()
+        with read_session(self._session_factory) as session:
+            settings = self._require_settings(session)
+            day = on_date if on_date is not None else rules.local_today(now, settings.timezone)
+            day_start, day_end = rules.local_day_bounds_utc(day, settings.timezone)
+            return repository.list_active_bookings(session, from_utc=day_start, until_utc=day_end)
 
     def _finish_booking(
         self,
@@ -576,7 +646,7 @@ class QueueService:
             if barber.status == "break":
                 return NextCustomerResponse(completed_entry=completed_dto, started_entry=None)
 
-            active_after = repository.list_active_queue_entries(session)
+            active_after = self._today_entries(session, settings, now)
             picked = rules.pick_next_entry_for_barber(barber.id, active_after, now)
             started_dto: QueueEntryDTO | None = None
             if picked is not None:
@@ -588,6 +658,70 @@ class QueueService:
                 started_dto = repository.get_queue_entry_dto(session, picked_row.id)
 
             return NextCustomerResponse(completed_entry=completed_dto, started_entry=started_dto)
+
+    # --- Barber leave days ---
+
+    def _require_barber(self, session: Session, barber_id: int) -> None:
+        if repository.get_barber(session, barber_id) is None:
+            raise NotFoundError(f"Barber {barber_id} not found")
+
+    def list_leave(
+        self,
+        *,
+        barber_id: int | None = None,
+        from_date: date | None = None,
+        to_date: date | None = None,
+    ) -> list[BarberLeaveDTO]:
+        """Leave days from `from_date` (default today), for one barber or all."""
+        now = self._now()
+        with read_session(self._session_factory) as session:
+            settings = self._require_settings(session)
+            if barber_id is not None:
+                self._require_barber(session, barber_id)
+            start = (
+                from_date if from_date is not None else rules.local_today(now, settings.timezone)
+            )
+            rows = repository.list_leaves(
+                session, from_date=start, to_date=to_date, barber_id=barber_id
+            )
+            return [repository.to_leave_dto(row) for row in rows]
+
+    def add_leave(self, barber_id: int, data: BarberLeaveCreate) -> BarberLeaveResult:
+        """Mark a barber away for a day. Existing bookings stay; they are returned so the
+        barber can call those customers."""
+        now = self._now()
+        with write_session(self._session_factory) as session:
+            settings = self._require_settings(session)
+            barber = repository.get_barber(session, barber_id)
+            if barber is None:
+                raise NotFoundError(f"Barber {barber_id} not found")
+            if not barber.active:
+                raise ConflictError("Cannot add leave for an inactive barber")
+            if data.date < rules.local_today(now, settings.timezone):
+                raise ValidationError("Leave date cannot be in the past")
+            if repository.get_leave(session, barber_id, data.date) is not None:
+                raise ConflictError(f"Barber is already on leave on {data.date.isoformat()}")
+
+            row = repository.create_leave(
+                session, barber_id=barber_id, day=data.date, reason=data.reason, now=now
+            )
+            day_start, day_end = rules.local_day_bounds_utc(data.date, settings.timezone)
+            affected = [
+                b
+                for b in repository.list_active_bookings(
+                    session, from_utc=day_start, until_utc=day_end
+                )
+                if b.barber_id == barber_id
+            ]
+            return BarberLeaveResult(leave=repository.to_leave_dto(row), affected_bookings=affected)
+
+    def remove_leave(self, barber_id: int, on_date: date) -> None:
+        with write_session(self._session_factory) as session:
+            self._require_barber(session, barber_id)
+            row = repository.get_leave(session, barber_id, on_date)
+            if row is None:
+                raise NotFoundError(f"No leave on {on_date.isoformat()} for barber {barber_id}")
+            repository.delete_leave(session, row)
 
     # --- Callbacks ---
 
