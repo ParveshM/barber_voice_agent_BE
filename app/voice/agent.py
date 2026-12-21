@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 MAX_MODEL_CALLS_PER_TURN = 4
 # A reply with this promises a callback; it must be backed by create_callback this turn.
 CALLBACK_PROMISE = "തിരിച്ചു വിളിക്കും"
+# Caller words that ask for a call or the barber. Right after a re-ask, create_callback
+# runs only when the caller's text has one of these; otherwise the caller is offered one.
+CALLBACK_REQUEST_WORDS = ("വിളി", "സംസാരിക്ക", "ബാർബർ", "ചേട്ടനോട്", "കോൾ", "call")
+CALLBACK_BLOCKED = "offer_callback_first"
 
 
 @dataclass(frozen=True)
@@ -123,6 +127,7 @@ class Agent:
                 session.ctx.failed_turns = 0
                 reply, outcome = self._guard_reply(session, result.text, records)
                 session.ctx.last_reply = reply
+                session.ctx.last_turn_asked = _asked_question(reply, records)
                 turn = AgentTurn(reply=reply, tool_calls=records, llm_latency_ms=llm_ms)
                 self._log_turn(session, turn, outcome)
                 return turn
@@ -130,7 +135,10 @@ class Agent:
             tool_results: list[ToolResult] = []
             for call in result.tool_calls:
                 start = time.perf_counter()
-                data = self._tools.run(session.ctx, call)
+                if call.name == "create_callback" and _unasked_callback(session.ctx, text):
+                    data: ToolResultData = {"error": CALLBACK_BLOCKED}
+                else:
+                    data = self._tools.run(session.ctx, call)
                 elapsed = (time.perf_counter() - start) * 1000
                 records.append(ToolCallRecord(call.name, call.args, data, elapsed))
                 tool_results.append(ToolResult(name=call.name, result=data, call_id=call.id))
@@ -146,6 +154,7 @@ class Agent:
 
         - Never promise a callback no tool created: ask the caller instead.
         - Never give up (still-unclear) on the first unclear turn: re-ask first.
+        - Never create a callback nobody asked for right after a re-ask: offer it instead.
         - Never offer a callback again once the caller turned one down: close politely.
         The caller hears the replacement, so the history holds it, not the model's text.
         """
@@ -155,11 +164,17 @@ class Agent:
         )
         if _is_callback_offer(ctx.last_reply) and not created:
             ctx.callback_declined = True
-        if CALLBACK_PROMISE in text and not created:
+        blocked = any(
+            r.name == "create_callback" and r.result.get("error") == CALLBACK_BLOCKED
+            for r in records
+        )
+        if blocked and not created:
+            replacement, guard = replies.STILL_UNCLEAR, "unasked_callback"
+        elif CALLBACK_PROMISE in text and not created:
             replacement, guard = replies.ASK_CALLBACK, "callback_claim"
         elif _is_still_unclear(text) and ctx.callback_declined:
             replacement, guard = replies.CLOSING, "no_second_offer"
-        elif _is_still_unclear(text) and not _is_re_ask(ctx.last_reply):
+        elif _is_still_unclear(text) and not ctx.last_turn_asked:
             replacement, guard = replies.RE_ASK, "re_ask_first"
         else:
             return text, "reply"
@@ -184,6 +199,7 @@ class Agent:
             ctx.failed_turns = 0
         session.history.append(Message(role="model", text=reply))
         ctx.last_reply = reply
+        ctx.last_turn_asked = _asked_question(reply, records)
         turn = AgentTurn(reply=reply, tool_calls=records, llm_latency_ms=llm_ms, fallback=True)
         self._log_turn(session, turn, outcome)
         return turn
@@ -222,8 +238,29 @@ def _is_callback_offer(text: str) -> bool:
 
 
 def _is_re_ask(text: str) -> bool:
-    """The caller was already asked to say it again (by the LLM or the pipeline)."""
+    """The caller was asked to say it again (by the LLM or the pipeline)."""
     return any(_squash(r) in _squash(text) for r in (replies.RE_ASK, replies.SAY_AGAIN))
+
+
+def _asked_question(reply: str, records: list[ToolCallRecord]) -> bool:
+    """The reply asked the caller to clarify: a re-ask, or the model's own question
+    (no tool this turn, ends with "?") that is not a general "what do you need?".
+    A callback offer is not a re-ask: the caller's yes to it must create the callback."""
+    if _is_callback_offer(reply):
+        return False
+    if _is_re_ask(reply):
+        return True
+    text = reply.strip()
+    general = _squash(text).endswith(_squash(replies.GREETING))
+    return not records and text.endswith("?") and not general
+
+
+def _unasked_callback(ctx: CallContext, caller_text: str) -> bool:
+    """Right after a re-ask, a callback needs the caller's own words asking for one."""
+    if not ctx.last_turn_asked:
+        return False
+    lowered = caller_text.lower()
+    return not any(word in lowered for word in CALLBACK_REQUEST_WORDS)
 
 
 def create_agent(

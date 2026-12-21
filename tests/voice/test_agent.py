@@ -263,3 +263,74 @@ def test_accepted_callback_is_not_marked_declined(shop: Shop) -> None:
     assert agent.handle_turn(session, "ആ ശരി").reply == replies.CALLBACK_CREATED
     assert session.ctx.callback_declined is False
     assert len(shop.service.list_callbacks()) == 1
+
+
+def test_unasked_callback_after_a_re_ask_is_blocked_and_offered(shop: Shop) -> None:
+    llm = FakeLLM(
+        [
+            say(replies.RE_ASK),
+            call("create_callback", reason="വ്യക്തമല്ല"),  # nobody asked for it
+            say(replies.CALLBACK_CREATED),
+            call("create_callback", reason="വ്യക്തമല്ല"),  # after the caller's yes
+            say(replies.CALLBACK_CREATED),
+        ]
+    )
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    agent.handle_turn(session, "ഉം... അത്...")
+    blocked = agent.handle_turn(session, "ഹ്മ്മ്...")
+    assert blocked.reply == replies.STILL_UNCLEAR
+    assert blocked.tool_calls[0].result == {"error": "offer_callback_first"}
+    assert shop.service.list_callbacks() == []
+    assert session.history[-1].text == replies.STILL_UNCLEAR
+    yes = agent.handle_turn(session, "ആ")
+    assert yes.reply == replies.CALLBACK_CREATED
+    assert len(shop.service.list_callbacks()) == 1
+
+
+def test_callback_asked_for_after_a_re_ask_is_created(shop: Shop) -> None:
+    llm = FakeLLM(
+        [
+            say(replies.RE_ASK),
+            call("create_callback", reason="ബാർബർ വിളിക്കണം"),
+            say(replies.CALLBACK_CREATED),
+        ]
+    )
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    agent.handle_turn(session, "ഉം...")
+    turn = agent.handle_turn(session, "ബാർബറോട് എന്നെ ഒന്ന് വിളിക്കാൻ പറ")
+    assert turn.reply == replies.CALLBACK_CREATED
+    assert len(shop.service.list_callbacks()) == 1
+
+
+def test_own_question_counts_as_the_re_ask(shop: Shop) -> None:
+    llm = FakeLLM([say("എത്ര മണിക്കാ വരാൻ പറ്റുക?"), say(replies.STILL_UNCLEAR)])
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    agent.handle_turn(session, "ഉച്ച കഴിഞ്ഞ് എപ്പോഴെങ്കിലും ഒന്ന് മുടി വെട്ടണം")
+    assert session.ctx.last_turn_asked is True
+    second = agent.handle_turn(session, "അറിയില്ല")
+    assert second.reply == replies.STILL_UNCLEAR  # not swapped back to a re-ask
+
+
+def test_who_am_i_is_not_a_re_ask(shop: Shop) -> None:
+    llm = FakeLLM([say(replies.WHO_AM_I), say(replies.STILL_UNCLEAR)])
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    agent.handle_turn(session, "നിങ്ങൾ ആരാണ്?")
+    assert session.ctx.last_turn_asked is False
+    assert agent.handle_turn(session, "ഉം...").reply == replies.RE_ASK
+
+
+def test_read_back_with_a_tool_is_not_a_re_ask(shop: Shop) -> None:
+    llm = FakeLLM(
+        [
+            call("check_availability", **SLOT),
+            say("ഇന്ന് നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഹെയർകട്ട്, ബുക്ക് ചെയ്യട്ടെ?"),
+        ]
+    )
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    agent.handle_turn(session, "നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഹെയർകട്ട്")
+    assert session.ctx.last_turn_asked is False

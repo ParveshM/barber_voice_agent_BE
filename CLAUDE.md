@@ -529,7 +529,7 @@ Tests:
 | Speech evals | STT word mistakes on recorded calls | Every speech provider change |
 | End-to-end call tests | Scripted call from start to booking | Before every production release |
 
-Eval cases live as files in `evals/`. Each states the expected intent, tool and arguments, and what must never happen. Include hard cases: shop noise, mixed Malayalam and English, unclear times, two requests in one sentence. Grow from 20 recorded phrases to 100 from staging and pilot calls.
+Eval cases live as YAML files in `evals/cases/` (one per intent), each a scripted conversation replayed live on a fresh fake shop. Each states the expected intent, tool and arguments, and what must never happen. Include hard cases: shop noise, mixed Malayalam and English, unclear times, two requests in one sentence. Grow from 20 recorded phrases to 100 from staging and pilot calls.
 
 Ship thresholds (the runner fails if any is missed):
 
@@ -629,7 +629,7 @@ When in doubt:
 - `uv run ruff check .` — lint
 - `uv run ruff format --check .` — formatting
 - `uv run pytest` — unit, API and fake-LLM agent tests
-- `uv run python -m evals.run` — conversation evals, when prompts, models or speech providers changed (command finalized in M3)
+- `uv run python -m evals.run` — conversation evals on the real LLM, when prompts, models or speech providers changed (`--only BK-1,OS`, `--repeat N`, `--pause S`, `--verbose`; report in `evals/reports/`, gitignored)
 - `docker compose build` — only when Dockerfiles, dependencies or compose config changed
 
 Development and runtime:

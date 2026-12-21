@@ -102,7 +102,10 @@ def _params(props: dict[str, object], required: list[str]) -> dict[str, object]:
 
 TOOL_SPECS: list[ToolSpec] = [
     ToolSpec(
-        "get_shop_status", "Is the shop open, on lunch break or off; how busy.", _params({}, [])
+        "get_shop_status",
+        "Whole shop only: open, lunch break or off, and how many are waiting. "
+        "For one barber, use get_wait_time with barber_name.",
+        _params({}, []),
     ),
     ToolSpec(
         "get_wait_time",

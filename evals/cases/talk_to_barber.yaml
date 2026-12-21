@@ -1,0 +1,32 @@
+# Talk to barber (docs/conversation-design.md 6.6).
+
+- id: TB-1
+  intent: talk_to_barber
+  title: wants to talk to the barber
+  turns:
+    - say: ചേട്ടനോട് ഒന്ന് സംസാരിക്കണം.
+      tools: [create_callback]
+      results:
+        create_callback: {created: true}
+      reply_fixed: CALLBACK_CREATED
+
+- id: TB-2
+  intent: talk_to_barber
+  title: urgent, named barber
+  turns:
+    - say: സുരേഷ് ചേട്ടനോട് ഒന്ന് തിരിച്ചു വിളിക്കാൻ പറയാമോ? urgent ആണ്.
+      tools: [create_callback]
+      results:
+        create_callback: {created: true}
+
+- id: TB-3
+  intent: talk_to_barber
+  title: hidden caller ID
+  caller: hidden
+  turns:
+    - say: ബാർബറെ ഒന്ന് ഫോണിൽ കിട്ടുമോ?
+      tools: [create_callback]
+      results:
+        create_callback: {error: caller_id_hidden}
+      reply_fixed: HIDDEN_CALLER_ID
+      reply_not_fixed: [CALLBACK_CREATED]

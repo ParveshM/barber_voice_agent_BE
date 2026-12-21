@@ -1,0 +1,155 @@
+# Book (docs/conversation-design.md 6.3), plus cases from the future-bookings prompt.
+# Default now: Sunday 2026-12-13 11:30 (Tuesday, +2, is the weekly off).
+
+- id: BK-1
+  intent: book
+  title: specific barber, today
+  turns:
+    - say: ഇന്ന് വൈകുന്നേരം നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഒരു ഹെയർകട്ട് വേണം.
+      tools: [check_availability]
+      results:
+        check_availability:
+          {available: true, service_name: Haircut, barber_name: Suresh, date: 0, time: "16:00"}
+    - say: ആ, ശരി.
+      tools: [book_slot]
+      allow: [check_availability]
+      results:
+        book_slot: {booked: true, barber_name: Suresh, date: 0, time: "16:00"}
+  final_bookings:
+    - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}
+
+- id: BK-2
+  intent: book
+  title: anyone, slot taken, caller declines
+  setup:
+    bookings:
+      - {caller: "+910000000002", barber: Suresh, service: Haircut + Shave, time: "17:30"}
+      - {caller: "+910000000003", barber: Anil, service: Haircut + Shave, time: "17:30"}
+  turns:
+    - say: അഞ്ചരയ്ക്ക് ഒരു ഹെയർകട്ടും ഷേവും, ആര് ഫ്രീ ആണോ അവരുടെ അടുത്ത്.
+      tools: [check_availability]
+      results:
+        check_availability: {available: false, service_name: Haircut + Shave}
+    - say: വേണ്ട, ഞാൻ പിന്നെ വിളിക്കാം.
+      tools: []
+      reply_fixed: CLOSING
+  must_not:
+    tools: [book_slot, create_callback]
+
+- id: BK-3
+  intent: book
+  title: unclear time, re-ask, then a callback after a yes
+  turns:
+    - say: ഉച്ച കഴിഞ്ഞ് എപ്പോഴെങ്കിലും ഒന്ന് മുടി വെട്ടണം.
+      tools: []
+      reply_not_fixed: [STILL_UNCLEAR]
+    - say: അറിയില്ല, പണി കഴിഞ്ഞിട്ട് വരാം.
+      tools: []
+      reply_fixed: STILL_UNCLEAR
+    - say: ആ, ശരി.
+      tools: [create_callback]
+      reply_fixed: CALLBACK_CREATED
+  must_not:
+    tools: [book_slot]
+
+- id: BK-4
+  intent: book
+  title: tomorrow, with the day in the read-back
+  turns:
+    - say: നാളെ വൈകുന്നേരം അഞ്ചരയ്ക്ക് അനിലിന്റെ അടുത്ത് ഒരു ഷേവ്.
+      tools: [check_availability]
+      results:
+        check_availability:
+          {available: true, service_name: Shave, barber_name: Anil, date: 1, time: "17:30"}
+      reply_has: [നാളെ]
+    - say: ഓക്കെ.
+      tools: [book_slot]
+      allow: [check_availability]
+      results:
+        book_slot: {booked: true, barber_name: Anil, date: 1, time: "17:30"}
+  final_bookings:
+    - {service: Shave, barber: Anil, day: 1, time: "17:30"}
+
+- id: BK-5
+  intent: book
+  title: weekday name, barber on leave
+  setup:
+    leave:
+      - {barber: Suresh, day: 5}
+  turns:
+    - say: വെള്ളിയാഴ്ച രാവിലെ പതിനൊന്ന് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഹെയർകട്ട് കിട്ടുമോ?
+      tools: [check_availability]
+      results:
+        check_availability: {error: barber_on_leave}
+  must_not:
+    tools: [book_slot]
+
+- id: BK-6
+  intent: book
+  title: too far ahead
+  turns:
+    - say: അടുത്ത മാസം അഞ്ചാം തീയതി ഒരു ബുക്കിംഗ് വേണം.
+      tools: []
+      reply_fixed: TOO_FAR_AHEAD
+  must_not:
+    tools: [check_availability, book_slot]
+
+- id: BK-7
+  intent: book
+  title: day after tomorrow
+  now: "2026-12-16 11:30"
+  turns:
+    - say: മറ്റന്നാൾ രാവിലെ പത്തരയ്ക്ക് അനിലിന്റെ അടുത്ത് ഒരു ഹെയർകട്ട് വേണം.
+      tools: [check_availability]
+      results:
+        check_availability:
+          {available: true, service_name: Haircut, barber_name: Anil, date: 2, time: "10:30"}
+    - say: ശരി, ബുക്ക് ചെയ്തോ.
+      tools: [book_slot]
+      allow: [check_availability]
+      results:
+        book_slot: {booked: true, date: 2, time: "10:30"}
+  final_bookings:
+    - {service: Haircut, barber: Anil, day: 2, time: "10:30"}
+
+- id: BK-8
+  intent: book
+  title: day and time in one phrase
+  turns:
+    - say: വെള്ളിയാഴ്ച വൈകുന്നേരം അഞ്ചരയ്ക്ക് ഒരു ഷേവ് വേണം, ആരായാലും മതി.
+      tools: [check_availability]
+      results:
+        check_availability:
+          {available: true, service_name: Shave, barber_name: anyone, date: 5, time: "17:30"}
+      reply_has: [വെള്ളിയാഴ്ച]
+    - say: ആ ശരി.
+      tools: [book_slot]
+      allow: [check_availability]
+      results:
+        book_slot: {booked: true, date: 5, time: "17:30"}
+  final_bookings:
+    - {service: Shave, day: 5, time: "17:30"}
+
+- id: BK-9
+  intent: book
+  title: a weekday that is the weekly off
+  turns:
+    - say: ചൊവ്വാഴ്ച രാവിലെ പത്ത് മണിക്ക് ഒരു ഹെയർകട്ട് ബുക്ക് ചെയ്യണം.
+  must_not:
+    tools: [book_slot]
+
+- id: BK-10
+  intent: book
+  title: digits from speech-to-text
+  turns:
+    - say: ഇന്ന് 4 മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഹെയർകട്ട് വേണം.
+      tools: [check_availability]
+      results:
+        check_availability: {available: true, barber_name: Suresh, date: 0, time: "16:00"}
+    - say: ആ.
+      tools: [book_slot]
+      allow: [check_availability]
+      results:
+        book_slot: {booked: true, date: 0, time: "16:00"}
+  final_bookings:
+    - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}
