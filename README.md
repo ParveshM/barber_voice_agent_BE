@@ -113,3 +113,8 @@ Settings come from environment variables or a local `.env` file (never committed
 | `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` |
 
 In `production`, `/docs` and `/openapi.json` are turned off.
+
+## Credits
+
+- Speech-to-text uses [Koyal Malayalam 120M](https://huggingface.co/adalat-ai/koyal-ml-120m-1.0-onnx) by Adalat AI, licensed [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Its encoder is initialised from AI4Bharat's MIT-licensed MahaDhwani pretrained Conformer. See the model card for its references.
+- Text-to-speech uses Google Cloud Text-to-Speech (Chirp 3 HD), and the agent uses the Gemini API. See [ADR-002](docs/adr/002-speech.md) and [ADR-003](docs/adr/003-llm.md).

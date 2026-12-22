@@ -42,3 +42,10 @@ chats/
 
 # Eval reports (fake data, but regenerated every run)
 evals/reports/
+
+# Speech spike: recordings, outputs and its own venv (never committed)
+spikes/speech/audio/
+spikes/speech/results/
+spikes/speech/.venv/
+spikes/speech/models/
+spikes/speech/uv.lock
