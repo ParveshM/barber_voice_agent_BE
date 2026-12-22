@@ -8,6 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_PROJECT_ENVIRONMENT=/opt/venv \
+    HF_HOME=/srv/models \
     PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /srv
@@ -22,8 +23,8 @@ COPY app ./app
 RUN uv sync --frozen --no-dev
 
 RUN useradd --create-home --uid 1000 appuser \
-    && mkdir -p /srv/data \
-    && chown -R appuser:appuser /srv/data
+    && mkdir -p /srv/data /srv/models \
+    && chown -R appuser:appuser /srv/data /srv/models
 USER appuser
 
 EXPOSE 8000

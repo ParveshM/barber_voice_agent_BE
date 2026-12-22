@@ -11,7 +11,10 @@ services:
         required: false
     volumes:
       - barber_data:/srv/data
+      # Koyal STT model cache (downloaded once, about 120 MB)
+      - barber_models:/srv/models
     restart: unless-stopped
 
 volumes:
   barber_data:
+  barber_models:

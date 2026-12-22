@@ -52,6 +52,26 @@ uv run python -m evals.run --only BK,OS --repeat 2
 
 Each case is a scripted Malayalam conversation run on its own fresh fake shop. The run fails on any wrong booking or safety failure, right tools or arguments under 90%, or reply delay over p50 3 s / p95 5 s. The full report (Malayalam) is written to `evals/reports/` (gitignored); open it in VS Code preview. Rerun after every prompt or model change.
 
+## Speech: STT and TTS (M4)
+
+Per [ADR-002](docs/adr/002-speech.md): **Koyal** turns caller speech into text locally (the model downloads once, about 120 MB), and **Google Cloud Text-to-Speech** (`ml-IN-Chirp3-HD-Kore`) speaks the replies.
+
+Google Cloud setup, once per machine (needs the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install)):
+
+```bash
+gcloud auth application-default login
+gcloud auth application-default set-quota-project <your-project-id>
+```
+
+Try each half by hand:
+
+```bash
+uv run python -m app.voice.speech.cli say "ശരി, നന്ദി" --out reply.wav   # prints time to first audio
+uv run python -m app.voice.speech.cli transcribe reply.wav                # prints the Malayalam text
+```
+
+`transcribe` takes a mono 16-bit WAV at 8, 16, 24 or 48 kHz. In Docker, the model is cached in the `barber_models` volume. Google TTS inside the container needs a service-account key file mounted and `GOOGLE_APPLICATION_CREDENTIALS` set to it; that is wired up with the browser test call (M4 part 2).
+
 ## Run with Docker
 
 Docker packages the app with its Python and libraries into an **image**, and runs it as a **container**. `docker-compose.yml` describes the containers to run (just `app` for now).
