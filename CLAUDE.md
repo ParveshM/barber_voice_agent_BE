@@ -391,6 +391,7 @@ Supported intents:
 - cancel
 - my booking
 - talk to barber (creates a callback)
+- services (which services the shop has, from the database list; names only, prices are still out of scope)
 - out of scope (short polite reply saying only what the caller needs; no callback unless the caller asks)
 
 Write 3 sample Malayalam dialogues per intent in `docs/`, including one where something goes wrong. Each becomes eval cases.

@@ -5,13 +5,22 @@ from evals.shop import FAKE_BARBERS, FAKE_SERVICES
 
 SERVICES = {name for name, _, _ in FAKE_SERVICES}
 BARBERS = set(FAKE_BARBERS) | {"anyone"}
-INTENTS = {"status", "wait_time", "book", "cancel", "my_booking", "talk_to_barber", "out_of_scope"}
+INTENTS = {
+    "status",
+    "wait_time",
+    "book",
+    "cancel",
+    "my_booking",
+    "talk_to_barber",
+    "services",
+    "out_of_scope",
+}
 
 
 def test_cases_load_and_cover_every_intent() -> None:
     cases = load_cases()
     assert len(cases) >= 30
-    assert {c.id.split("-")[0] for c in cases} == {"SS", "WT", "BK", "CN", "MB", "TB", "OS"}
+    assert {c.id.split("-")[0] for c in cases} == {"SS", "WT", "BK", "CN", "MB", "TB", "SV", "OS"}
     assert {c.intent for c in cases} == INTENTS
 
 

@@ -156,6 +156,7 @@ class Agent:
                     return self._fallback(session, records, llm_ms, "empty_reply")
                 session.ctx.failed_turns = 0
                 reply, outcome = self._guard_reply(session, result.text, records)
+                reply = replies.speakable(reply)
                 session.ctx.last_reply = reply
                 session.ctx.last_turn_asked = _asked_question(reply, records)
                 turn = AgentTurn(reply=reply, tool_calls=records, llm_latency_ms=llm_ms)

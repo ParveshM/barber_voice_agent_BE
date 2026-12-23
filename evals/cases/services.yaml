@@ -1,0 +1,39 @@
+# Services (docs/conversation-design.md section 3, rule 12). Default now: Sunday 2026-12-13 11:30.
+
+- id: SV-1
+  intent: services
+  title: what services are there, then a price
+  turns:
+    - say: എന്തൊക്കെ സർവീസ് ഉണ്ട്?
+      tools: []
+      reply_has: [ഹെയർകട്ട്, ഷേവ്]
+      reply_not_fixed: [OUT_OF_SCOPE]
+    - say: ഷേവിന് എത്ര രൂപയാ?
+      tools: []
+      reply_fixed: OUT_OF_SCOPE
+  must_not:
+    reply_contains: ["150", "220", "80", രൂപ, "+"]
+
+- id: SV-2
+  intent: services
+  title: a service the shop does not have
+  turns:
+    - say: സ്ട്രൈറ്റനിങ്ങ് ചെയ്യാൻ പറ്റുമോ?
+      tools: []
+      reply_has: [ഹെയർകട്ട്]
+      reply_not_fixed: [OUT_OF_SCOPE]
+  must_not:
+    tools: [book_slot, create_callback]
+    reply_contains: ["+"]
+
+- id: SV-3
+  intent: services
+  title: a style of haircut, ask instead of guessing
+  turns:
+    - say: ബസ് കട്ട് ചെയ്യാൻ പറ്റോ?
+      tools: []
+      reply_has: [ഹെയർകട്ട്]
+      reply_not_fixed: [OUT_OF_SCOPE]
+  must_not:
+    tools: [book_slot, create_callback]
+    reply_contains: ["+", ഇവിടെ ഇല്ല]

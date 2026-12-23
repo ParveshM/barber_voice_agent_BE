@@ -3,7 +3,13 @@ from datetime import UTC, datetime
 
 from app.queue.schemas import BarberDTO, ServiceDTO, ShopSettingsDTO
 from app.voice import replies
-from app.voice.prompt import AVOIDED_WORDS, WORD_PAIRS, build_calendar, build_system_prompt
+from app.voice.prompt import (
+    _RULES,
+    AVOIDED_WORDS,
+    WORD_PAIRS,
+    build_calendar,
+    build_system_prompt,
+)
 from tests.voice.conftest import IST
 
 
@@ -113,3 +119,14 @@ def test_prompt_escalates_after_own_question_and_keeps_named_barbers() -> None:
     assert "If you asked the caller a question" in prompt
     assert "never create_callback" in prompt
     assert "even if the name is not in the list" in prompt
+
+
+def test_prompt_lets_the_agent_name_services_but_not_prices() -> None:
+    assert "One exception: which services and barbers the shop has" in _RULES
+    assert "without minutes or prices" in _RULES
+
+
+def test_plus_in_a_service_name_is_spoken_as_together() -> None:
+    assert replies.speakable("ഷേവ്, ഹെയർകട്ട് + ഷേവ് ഉണ്ട്.") == "ഷേവ്, ഹെയർകട്ടും ഷേവും ഒരുമിച്ച് ഉണ്ട്."
+    assert "+" not in replies.speakable("കളർ + ഷേവ്")
+    assert replies.speakable(replies.PRIVACY_NOTICE) == replies.PRIVACY_NOTICE

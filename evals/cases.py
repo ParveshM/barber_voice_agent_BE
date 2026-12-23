@@ -45,7 +45,14 @@ FIXED_REPLY_NAMES = frozenset(
     }
 )
 Intent = Literal[
-    "status", "wait_time", "book", "cancel", "my_booking", "talk_to_barber", "out_of_scope"
+    "status",
+    "wait_time",
+    "book",
+    "cancel",
+    "my_booking",
+    "talk_to_barber",
+    "services",
+    "out_of_scope",
 ]
 ResultValue = str | int | bool
 

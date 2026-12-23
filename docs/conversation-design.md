@@ -60,6 +60,8 @@ The never-do list lives in CLAUDE.md section 9 and is not copied here. The rules
     - The LLM sees `[the caller did not hear your last reply]` before the caller's next words (system prompt rule 13).
     - If a noise cut the agent off and no words follow, the caller hears the say-again line. That is not a failure.
 
+12. **Services.** "What services do you have?" and "do you do X?" are answered from the service list loaded from the database at the start of the call: names only, no prices. Something not in the list: say it is not done here and name what is. A style that may be a kind of haircut (buzz cut): name the services and ask which one, never guess. (Added 2026-12-23 after a spoken test call, where these got the out-of-scope reply.)
+
 ## 4. Tool contract
 
 Tools are thin adapters over `app.queue.service`. Arguments are validated with Pydantic before the service is called. The caller's phone number is injected from the call context; no tool has a phone argument.
@@ -427,6 +429,25 @@ Format: **C** = caller (STT transcript), **A** = agent. `→ tool(args)` is the 
   - `← {created: true}`
 - **A:** *(fixed callback-created reply)*
 - **Must not:** block this callback (the caller asked for it).
+
+### 6.8 Services
+
+**SV-1: what services are there, then a price**
+
+- C: എന്തൊക്കെ സർവീസ് ഉണ്ട്?
+- A: ഹെയർകട്ട്, ഷേവ്, ഹെയർകട്ടും ഷേവും ഒരുമിച്ച് ഉണ്ട്. ഏതാ വേണ്ടത്?
+- C: ഷേവിന് എത്ര രൂപയാ?
+- A: ക്ഷമിക്കണം, അതിന് എനിക്ക് സഹായിക്കാൻ പറ്റില്ല.
+
+**SV-2 (goes wrong): a service the shop does not have**
+
+- C: സ്ട്രൈറ്റനിങ്ങ് ചെയ്യാൻ പറ്റുമോ?
+- A: അത് ഇവിടെ ഇല്ല. ഹെയർകട്ട്, ഷേവ് ഉണ്ട്.
+
+**SV-3: a style of haircut** (never turned away, never guessed)
+
+- C: ബസ് കട്ട് ചെയ്യാൻ പറ്റോ?
+- A: ഹെയർകട്ട്, ഷേവ് ഉണ്ട്. ഏതാ വേണ്ടത്?
 
 ## 7. From dialogues to evals (M3)
 

@@ -5,6 +5,8 @@ Everyday spoken Palakkad Malayalam. Each says only what the caller needs to hear
 the queue, the system, tools or rules.
 """
 
+import re
+
 PRIVACY_NOTICE = "നമസ്കാരം, ബാർബർ ഷോപ്പിലെ AI സഹായിയാണ്. ഈ കോൾ എടുക്കുന്നത് AI ആണ്."
 GREETING = "എന്താ വേണ്ടത്?"
 
@@ -23,6 +25,19 @@ ASK_CALLBACK = "ബാർബറോട് തിരിച്ചു വിളി�
 SAY_AGAIN = "ക്ഷമിക്കണം, ശരിക്ക് കേട്ടില്ല. ഒന്നൂടെ പറയാമോ?"
 SYSTEM_TROUBLE = "ക്ഷമിക്കണം, ഇപ്പൊ ശരിയാവുന്നില്ല. ബാർബർ കുറച്ചു കഴിഞ്ഞ് തിരിച്ചു വിളിക്കും."
 SYSTEM_TROUBLE_HIDDEN_ID = "ക്ഷമിക്കണം, ഇപ്പൊ ശരിയാവുന്നില്ല. കുറച്ചു കഴിഞ്ഞ് ഒന്നൂടെ വിളിക്കാമോ?"
+
+
+_PLUS_PAIR = re.compile(
+    r"([\u0D00-\u0D7F]+)\u0D4D\s*\+\s*([\u0D00-\u0D7F]+)\u0D4D(?![\u0D00-\u0D7F])"
+)
+
+
+def speakable(text: str) -> str:
+    """Service names like "Haircut + Shave" as a person says them: "both, together".
+
+    The model copies the "+" whatever the prompt says, so it is replaced here."""
+    text = _PLUS_PAIR.sub("\\1\u0d41\u0d02 \\2\u0d41\u0d02 ഒരുമിച്ച്", text)
+    return re.sub(r"\s*\+\s*", " പ്ലസ് ", text)
 
 
 def too_far_ahead(max_days: int) -> str:
