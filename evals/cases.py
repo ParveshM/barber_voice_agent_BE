@@ -92,6 +92,8 @@ class Turn(_Strict):
     reply_has: list[str] = Field(default_factory=list)
     reply_fixed: str | None = None
     reply_not_fixed: list[str] = Field(default_factory=list)
+    # False: the caller talks over the reply to this line and does not hear it.
+    heard: bool = True
 
 
 class FinalBooking(_Strict):

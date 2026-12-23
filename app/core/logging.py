@@ -2,6 +2,12 @@
 
 import logging
 import re
+from typing import TYPE_CHECKING
+
+from loguru import logger as loguru_logger
+
+if TYPE_CHECKING:
+    from loguru import Message
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
@@ -38,6 +44,18 @@ class PhoneMaskingFilter(logging.Filter):
         return True
 
 
+def _forward_loguru(message: "Message") -> None:
+    record = message.record
+    logging.getLogger("pipecat").log(record["level"].no, "%s", record["message"])
+
+
+def _route_loguru() -> None:
+    """Pipecat logs through loguru. Send it through our handlers (and phone masking), never
+    below INFO: its debug lines can hold what the caller or the AI said."""
+    loguru_logger.remove()
+    loguru_logger.add(_forward_loguru, level="INFO", format="{message}")
+
+
 def setup_logging(level: str) -> None:
     """Configure root logging and attach phone masking to root and uvicorn access logs."""
     logging.basicConfig(level=level, format=LOG_FORMAT, force=True)
@@ -50,3 +68,5 @@ def setup_logging(level: str) -> None:
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, PhoneMaskingFilter) for f in access_logger.filters):
         access_logger.addFilter(phone_filter)
+
+    _route_loguru()

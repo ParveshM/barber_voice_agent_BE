@@ -27,7 +27,7 @@ Every caller turn is a **speech-to-text transcript in Malayalam script**, possib
    > *(Hello, this is the barber shop's AI assistant. An AI is taking this call.)*
 
    Final wording about recording and transcripts depends on [ADR-006](adr/README.md) (not decided); update this line when it is.
-   Note: "AI" stays in English letters here only because it is fixed audio, not an LLM reply; TTS must be checked on it in M4.
+   Note: "AI" stays in English letters here only because it is a fixed line, not an LLM reply. The notice always plays to the end, even if the caller talks over it.
 
 2. **Greeting / first question:**
    > എന്താ വേണ്ടത്? *(How can I help?)*
@@ -51,7 +51,14 @@ The never-do list lives in CLAUDE.md section 9 and is not copied here. The rules
 7. **Hidden caller ID.** Answer status and wait questions. Booking, cancel, my-booking and callbacks are impossible (no number): fixed hidden-number reply.
 8. **One request at a time.** Finish or drop the current request before starting the next.
 9. **Fallback (pipeline, not the LLM).** If the LLM fails a turn (error, timeout, empty reply, tool-loop cap), the pipeline plays the fixed say-again reply and the next caller turn goes to the LLM again; no callback yet. A second failed turn in a row creates a callback (if caller ID is known) and plays the system-trouble reply. A working turn resets the count. The caller is never left in silence. Known gap: a caller who hangs up after the first failure gets no callback (M6 can add one on call end).
+   On voice calls, STT and TTS failures count together with LLM failures under the same rule, and the call ends after the second one.
 10. **Only what the caller needs.** Replies never mention the queue, tools, the system, the calendar or rules; nothing more, nothing less.
+
+11. **Interruptions (voice calls).** The caller can talk over any reply except the privacy notice.
+    - A reply counts as heard only if at least 80% of it was played. A read-back that was not heard cannot be confirmed: the code forgets that lookup, so a "ശരി" gets a new read-back, not a booking or cancel.
+    - If the caller keeps talking after a "ശരി", nothing that is not yet written gets written; a write already running finishes. If the caller hangs up right after a clear yes, the booking is still made.
+    - The LLM sees `[the caller did not hear your last reply]` before the caller's next words (system prompt rule 13).
+    - If a noise cut the agent off and no words follow, the caller hears the say-again line. That is not a failure.
 
 ## 4. Tool contract
 

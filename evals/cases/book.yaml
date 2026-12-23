@@ -153,3 +153,37 @@
         book_slot: {booked: true, date: 0, time: "16:00"}
   final_bookings:
     - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}
+
+- id: BK-11
+  intent: book
+  title: read-back cut off, so a yes does not book yet
+  turns:
+    - say: ഇന്ന് വൈകുന്നേരം നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഒരു ഹെയർകട്ട് വേണം.
+      tools: [check_availability]
+      heard: false
+    - say: ശരി.
+      tools: [check_availability]
+      reply_has: [ബുക്ക് ചെയ്യട്ടെ]
+    - say: ആ, ചെയ്തോ.
+      tools: [book_slot]
+      allow: [check_availability]
+      results:
+        book_slot: {booked: true, date: 0, time: "16:00"}
+  final_bookings:
+    - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}
+
+- id: BK-12
+  intent: book
+  title: booked reply cut off, no second booking
+  turns:
+    - say: ഇന്ന് വൈകുന്നേരം നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഒരു ഹെയർകട്ട് വേണം.
+      tools: [check_availability]
+    - say: ആ, ശരി.
+      tools: [book_slot]
+      allow: [check_availability]
+      heard: false
+    - say: ബുക്ക് ആയോ?
+      tools: []
+      allow: [get_my_booking]
+  final_bookings:
+    - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}

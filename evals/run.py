@@ -58,6 +58,8 @@ def run_case(case: Case, make_agent: AgentFactory, pause: float) -> CaseOutcome:
             outcome.turns.append(scored)
             if scored.error:
                 break
+            if not spec.heard:
+                agent.reply_not_heard(session)
         if not outcome.error:
             outcome.wrong_final = compare_bookings(
                 case.expected_final(), caller_bookings(shop, case)
@@ -117,7 +119,8 @@ def _report(outcomes: list[CaseOutcome], summary: Summary, model: str) -> str:
             out.append(f"- delay: {t.turn.total_latency_ms:.0f} ms")
             out += [f"- **check:** {n}" for n in t.notes + t.wrong + t.safety]
             out += [f"- tone: {n}" for n in t.tone]
-            out += ["", f"**A{t.index}:** {t.reply}", ""]
+            cut = "" if o.case.turns[t.index - 1].heard else " *(cut off, not heard)*"
+            out += ["", f"**A{t.index}:** {t.reply}{cut}", ""]
         out += [f"- **final:** {w}" for w in o.wrong_final]
         out.append("")
     return mask_phone_numbers("\n".join(out))

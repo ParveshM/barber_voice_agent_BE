@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Test call</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 16px/1.5 system-ui, "Nirmala UI", sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  .bar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; }
+  input[type=text] { font: inherit; padding: .4rem .6rem; width: 12rem; }
+  button { font: inherit; padding: .45rem 1.1rem; cursor: pointer; }
+  #status { margin: 1rem 0; font-weight: 600; }
+  .line { margin: .6rem 0; padding: .5rem .8rem; border-radius: .5rem; background: #8882; overflow-wrap: anywhere; }
+  .caller { margin-left: 15%; background: #2a7de122; }
+  .meta { font-size: .8rem; opacity: .8; margin: .2rem 0 1rem; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1>Test call</h1>
+<p>Talk to the shop's AI. Use headphones, so it does not hear itself.</p>
+<div class="bar">
+  <label>Caller ID <input id="caller" type="text" value="+910000000001"></label>
+  <label><input id="hidden" type="checkbox"> Hidden</label>
+  <button id="call">Call</button>
+  <button id="hang" disabled>Hang up</button>
+</div>
+<div id="status" role="status">Not connected</div>
+<div id="log"></div>
+<script>
+const IN_RATE = 16000;
+const $ = (id) => document.getElementById(id);
+let ws, mic, micCtx, outCtx, outRate = 24000, playAt = 0, sources = new Set();
+
+// Averages the microphone down to 16 kHz PCM16, in 20 ms packets.
+const worklet = `
+class Mic extends AudioWorkletProcessor {
+  constructor() { super(); this.step = sampleRate / ${IN_RATE}; this.need = this.step; this.sum = 0; this.n = 0; this.out = []; }
+  process([input]) {
+    for (const s of input[0] || []) {
+      this.sum += s; this.n++;
+      if (--this.need <= 0) {
+        const v = Math.max(-1, Math.min(1, this.sum / this.n));
+        this.out.push(v * 32767); this.sum = 0; this.n = 0; this.need += this.step;
+        if (this.out.length === ${IN_RATE / 50}) {
+          const pcm = Int16Array.from(this.out); this.out = [];
+          this.port.postMessage(pcm.buffer, [pcm.buffer]);
+        }
+      }
+    }
+    return true;
+  }
+}
+registerProcessor("mic", Mic);`;
+
+const status = (text) => { $("status").textContent = text; };
+function add(cls, text) {
+  const div = document.createElement("div");
+  div.className = cls; div.textContent = text;
+  $("log").append(div); div.scrollIntoView({ block: "end" });
+}
+
+function play(buffer) {
+  const pcm = new Int16Array(buffer);
+  const audio = outCtx.createBuffer(1, pcm.length, outRate);
+  audio.getChannelData(0).set(Float32Array.from(pcm, (v) => v / 32768));
+  const src = outCtx.createBufferSource();
+  src.buffer = audio; src.connect(outCtx.destination);
+  playAt = Math.max(playAt, outCtx.currentTime + 0.05);
+  src.start(playAt); playAt += audio.duration;
+  sources.add(src); src.onended = () => sources.delete(src);
+}
+function clearAudio() { for (const s of sources) s.stop(); sources.clear(); playAt = 0; }
+
+async function sendMic() {
+  const url = URL.createObjectURL(new Blob([worklet], { type: "text/javascript" }));
+  await micCtx.audioWorklet.addModule(url);
+  URL.revokeObjectURL(url);
+  const node = new AudioWorkletNode(micCtx, "mic", { channelCount: 1, channelCountMode: "explicit" });
+  node.port.onmessage = (e) => { if (ws?.readyState === WebSocket.OPEN) ws.send(e.data); };
+  micCtx.createMediaStreamSource(mic).connect(node);
+}
+
+function onMessage(event) {
+  if (event.data instanceof ArrayBuffer) return play(event.data);
+  const msg = JSON.parse(event.data);
+  if (msg.type === "ready") {
+    outRate = msg.sample_rate; status("On the call");
+    sendMic().catch((e) => { add("meta", "Microphone failed: " + e.message); ws.close(); });
+  } else if (msg.type === "refused") add("meta", msg.reason);
+  else if (msg.type === "clear") clearAudio();
+  else if (msg.type === "line") add("line " + msg.who, msg.text);
+  else if (msg.type === "turn") {
+    if (msg.reply) add("line ai", msg.reply);
+    for (const t of msg.tools) add("meta", `${t.name} ${JSON.stringify(t.args)} → ${JSON.stringify(t.result)}`);
+    const t = msg.timing;
+    add("meta", `reply ${t.reply_ms ?? "-"} ms (wait ${t.turn_wait_ms}, STT ${t.stt_ms}, LLM ${t.llm_ms}, tools ${t.tools_ms}, TTS ${t.tts_first_ms})`
+      + (t.interrupted ? " · interrupted" : "") + (msg.fallback ? " · FALLBACK" : ""));
+  }
+}
+
+function ended() {
+  mic?.getTracks().forEach((t) => t.stop());
+  micCtx?.close(); outCtx?.close();
+  sources.clear(); playAt = 0; ws = mic = micCtx = outCtx = undefined;
+  $("call").disabled = false; $("hang").disabled = true; status("Call ended");
+}
+
+$("call").onclick = async () => {
+  $("call").disabled = true; $("log").replaceChildren(); status("Waiting for the microphone…");
+  try {
+    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } });
+  } catch (e) { status("Microphone blocked: " + e.message); $("call").disabled = false; return; }
+  micCtx = new AudioContext(); outCtx = new AudioContext();
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/test-call/ws`);
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => {
+    status("Connecting (the first call loads the speech model)…"); $("hang").disabled = false;
+    ws.send(JSON.stringify({ caller: $("hidden").checked ? null : $("caller").value.trim() }));
+  };
+  ws.onmessage = onMessage; ws.onclose = ended;
+};
+$("hang").onclick = () => ws?.close();
+</script>
+</body>
+</html>

@@ -70,7 +70,19 @@ uv run python -m app.voice.speech.cli say "ശരി, നന്ദി" --out rep
 uv run python -m app.voice.speech.cli transcribe reply.wav                # prints the Malayalam text
 ```
 
-`transcribe` takes a mono 16-bit WAV at 8, 16, 24 or 48 kHz. In Docker, the model is cached in the `barber_models` volume. Google TTS inside the container needs a service-account key file mounted and `GOOGLE_APPLICATION_CREDENTIALS` set to it; that is wired up with the browser test call (M4 part 2).
+`transcribe` takes a mono 16-bit WAV at 8, 16, 24 or 48 kHz. In Docker, the model is cached in the `barber_models` volume. Google TTS inside the container needs a service-account key file mounted and `GOOGLE_APPLICATION_CREDENTIALS` set to it; that is set up in Phase 5. Until then, run voice calls with uvicorn on your machine.
+
+## Browser test call (M4)
+
+Talk to the agent out loud, with the same pipeline phone calls will use. Needs `LLM_API_KEY`, the Google login above, and a seeded database.
+
+```bash
+uv run uvicorn app.main:app        # then open http://localhost:8000/test-call in Chrome
+```
+
+Use headphones, set a fake caller ID (or **Hidden**), press **Call** and allow the microphone. The first call takes several seconds to connect while the speech model loads. The page shows what was heard, the tools used and the delay of each step. `reply` is what the caller feels: from the moment they stop talking to the first sound of the answer. The app log has the same numbers per turn and a p50/p95 line when the call ends, without any transcript.
+
+One call at a time. The page does not exist when `APP_ENV=production`.
 
 ## Run with Docker
 
