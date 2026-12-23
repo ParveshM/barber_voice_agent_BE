@@ -23,6 +23,7 @@ data/
 *.sqlite3
 recordings/
 *.wav
+!app/voice/audio/*.wav
 
 # Local Claude / tool settings
 .claude/settings.local.json

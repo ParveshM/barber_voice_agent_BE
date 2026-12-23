@@ -60,6 +60,9 @@ The never-do list lives in CLAUDE.md section 9 and is not copied here. The rules
     - The LLM sees `[the caller did not hear your last reply]` before the caller's next words (system prompt rule 13).
     - If a noise cut the agent off and no words follow, the caller hears the say-again line. That is not a failure.
 
+    - **Slow reply:** after 2.5 s of thinking the caller hears "ഒന്ന് നോക്കട്ടെ.", at most twice in a turn.
+    - **Silence:** after 10 s without speech the caller hears "ഹലോ, കേൾക്കുന്നുണ്ടോ?"; after 10 s more, the closing line, and the call ends. An "ആ" to that question means "I can hear you": it never confirms an earlier read-back, which must be looked up and read out again.
+    - **Fixed lines** play from recordings in `app/voice/audio/`, so they work even when Google's voice service or the internet is down.
 12. **Services.** "What services do you have?" and "do you do X?" are answered from the service list loaded from the database at the start of the call: names only, no prices. Something not in the list: say it is not done here and name what is. A style that may be a kind of haircut (buzz cut): name the services and ask which one, never guess. (Added 2026-12-23 after a spoken test call, where these got the out-of-scope reply.)
 
 ## 4. Tool contract

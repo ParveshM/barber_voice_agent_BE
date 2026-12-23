@@ -46,6 +46,9 @@ END_OF_TURN_PAUSE_SECONDS = 0.6  # on top of VAD_STOP_SECONDS
 NO_WORDS_TIMEOUT_SECONDS = 2.0  # speech was detected but no words came
 HEARD_FRACTION = 0.8  # a reply played less than this was not heard
 MAX_AGENT_SECONDS = 10.0  # no new LLM call starts after this
+FILLER_AFTER_SECONDS = 2.5  # the agent is still thinking: say "one moment"
+FILLER_AGAIN_AFTER_SECONDS = 5.0  # after the first one was said
+QUIET_SECONDS = 10.0  # the caller says nothing: check once, then say bye and hang up
 PLAYBACK_GRACE_SECONDS = 5.0
 
 
@@ -107,6 +110,8 @@ class CallProcessor(UserTurnProcessor):
         self._interrupted_at = 0.0
         self._was_cut_off = False  # the caller talked over the agent (thinking or speaking)
         self._ended = False
+        self._quiet_task: asyncio.Task[None] | None = None
+        self._checked_caller_is_there = False
 
         self.add_event_handler("on_user_turn_stopped", self._on_caller_finished)
 
@@ -174,8 +179,21 @@ class CallProcessor(UserTurnProcessor):
             )
             if not ok:
                 await self._speech_trouble(stop, interrupted)
+        self._watch_for_quiet(stop, interrupted)
 
     async def _answer(
+        self,
+        text: str,
+        stt_failed: bool,
+        timing: TurnTiming,
+        speech_ended_at: float,
+        stop: threading.Event,
+        interrupted: asyncio.Event,
+    ) -> None:
+        await self._answer_in_turn(text, stt_failed, timing, speech_ended_at, stop, interrupted)
+        self._watch_for_quiet(stop, interrupted)
+
+    async def _answer_in_turn(
         self,
         text: str,
         stt_failed: bool,
@@ -194,14 +212,9 @@ class CallProcessor(UserTurnProcessor):
             text = " ".join([*self._carried, text]).strip()
             self._carried = []
             if text:
+                self._checked_caller_is_there = False
                 await self._show(who="caller", text=text)
-                turn = await asyncio.to_thread(
-                    self._agent.handle_turn,
-                    self._session,
-                    text,
-                    should_stop=stop.is_set,
-                    max_seconds=MAX_AGENT_SECONDS,
-                )
+                turn = await self._think(text, timing, stop, interrupted)
                 timing.llm_ms = sum(turn.llm_latency_ms)
                 timing.tools_ms = sum(t.latency_ms for t in turn.tool_calls)
             elif stt_failed:
@@ -217,6 +230,55 @@ class CallProcessor(UserTurnProcessor):
             await self._show_turn(turn, timing)
             if turn.end_call:
                 await self._end_call()
+
+    async def _think(
+        self, text: str, timing: TurnTiming, stop: threading.Event, interrupted: asyncio.Event
+    ) -> AgentTurn:
+        """Run the agent; say "one moment" while it takes long."""
+        thinking = asyncio.ensure_future(
+            asyncio.to_thread(
+                self._agent.handle_turn,
+                self._session,
+                text,
+                should_stop=stop.is_set,
+                max_seconds=MAX_AGENT_SECONDS,
+            )
+        )
+        for wait in (FILLER_AFTER_SECONDS, FILLER_AGAIN_AFTER_SECONDS):
+            done, _ = await asyncio.wait({thinking}, timeout=wait)
+            if done or stop.is_set():
+                break
+            timing.filler = True
+            await self._speak(replies.HOLD_ON, TurnTiming(), stop, interrupted)
+        return await thinking
+
+    def _watch_for_quiet(self, stop: threading.Event, interrupted: asyncio.Event) -> None:
+        """Wait for the caller from now on. `stop` is set as soon as they talk."""
+        if not self._ended and not stop.is_set():
+            old = self._quiet_task
+            if old and old is not asyncio.current_task():
+                old.cancel()  # asleep: turns run one at a time and this one just ended
+            self._quiet_task = self.create_task(self._caller_is_quiet(stop, interrupted))
+
+    async def _caller_is_quiet(self, stop: threading.Event, interrupted: asyncio.Event) -> None:
+        await asyncio.sleep(QUIET_SECONDS)
+        async with self._one_at_a_time:
+            if self._ended or stop.is_set():
+                return
+            hang_up = self._checked_caller_is_there
+            self._checked_caller_is_there = True
+            line = replies.CLOSING if hang_up else self._agent.check_caller_is_there(self._session)
+            log.info("call=%s caller quiet hang_up=%s", self._session.ctx.call_id, hang_up)
+            await self._show(who="ai", text=line)
+            await self._speak(line, TurnTiming(), stop, interrupted)
+            if hang_up and not stop.is_set():
+                await self._end_call()
+        self._watch_for_quiet(stop, interrupted)
+
+    async def cleanup(self) -> None:
+        if self._quiet_task and not self._quiet_task.done():
+            await self.cancel_task(self._quiet_task)
+        await super().cleanup()
 
     async def _reply(
         self,

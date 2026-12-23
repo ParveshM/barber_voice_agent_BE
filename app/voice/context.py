@@ -32,6 +32,11 @@ class CallContext:
     # "YYYY-MM-DD HH:MM" → (booking id, turn it was read out)
     seen_bookings: dict[str, tuple[int, int]] = field(default_factory=dict)
 
+    def forget_all_lookups(self) -> None:
+        """Nothing read out so far can be confirmed any more."""
+        self.checked_slots = {}
+        self.seen_bookings = {}
+
     def forget_lookups_of_this_turn(self) -> None:
         """Drop what this turn looked up: the caller never heard it read back, so a later
         yes must not confirm it."""

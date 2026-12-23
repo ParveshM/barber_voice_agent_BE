@@ -23,6 +23,7 @@ class TurnTiming:
     tts_first_ms: float = 0.0
     reply_ms: float | None = None  # None: no reply was played
     interrupted: bool = False
+    filler: bool = False  # "one moment" was said first; not counted as the reply
 
     def as_dict(self) -> dict[str, float | bool | None]:
         return {k: round(v) if isinstance(v, float) else v for k, v in asdict(self).items()}

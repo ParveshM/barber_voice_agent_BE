@@ -72,6 +72,12 @@ uv run python -m app.voice.speech.cli transcribe reply.wav                # prin
 
 `transcribe` takes a mono 16-bit WAV at 8, 16, 24 or 48 kHz. In Docker, the model is cached in the `barber_models` volume. Google TTS inside the container needs a service-account key file mounted and `GOOGLE_APPLICATION_CREDENTIALS` set to it; that is set up in Phase 5. Until then, run voice calls with uvicorn on your machine.
 
+The fixed lines (notice, greeting, "say again" and so on) play from recordings in `app/voice/audio/`. After changing one of them in `app/voice/replies.py`, or changing the voice, record them again and commit the files; a test fails until you do:
+
+```bash
+uv run python -m app.voice.speech.cli render-fixed
+```
+
 ## Browser test call (M4)
 
 Talk to the agent out loud, with the same pipeline phone calls will use. Needs `LLM_API_KEY`, the Google login above, and a seeded database.

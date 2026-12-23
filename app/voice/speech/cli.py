@@ -2,9 +2,12 @@
 
     uv run python -m app.voice.speech.cli say "<Malayalam text>" --out reply.wav
     uv run python -m app.voice.speech.cli transcribe reply.wav
+    uv run python -m app.voice.speech.cli render-fixed
 
 `say` uses Google Cloud TTS (needs `gcloud auth application-default login`).
 `transcribe` uses Koyal locally; the WAV must be mono 16-bit PCM at 8, 16, 24 or 48 kHz.
+`render-fixed` records the fixed lines that have no up-to-date file in app/voice/audio, and
+removes recordings no line uses. Run it after changing a fixed reply or the voice.
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from pathlib import Path
 from app.core.config import get_settings
 from app.voice.speech.base import STT_SAMPLE_RATES, STTError, TTSError
 from app.voice.speech.factory import build_stt, build_tts
+from app.voice.speech.recorded import AUDIO_DIR, RECORDED_LINES, file_name
 
 
 def read_wav(path: Path) -> tuple[bytes, int]:
@@ -67,6 +71,21 @@ def transcribe(path: Path) -> None:
     print(result.text)
 
 
+def render_fixed(directory: Path = AUDIO_DIR) -> None:
+    settings = get_settings()
+    tts = build_tts(settings)
+    directory.mkdir(parents=True, exist_ok=True)
+    wanted = {file_name(n, t, settings.tts_voice): t for n, t in RECORDED_LINES.items()}
+    for name, text in wanted.items():
+        if not (directory / name).exists():
+            write_wav(directory / name, b"".join(tts.stream(text)), tts.sample_rate)
+            print(f"recorded {name}")
+    for path in directory.glob("*.wav"):
+        if path.name not in wanted:
+            path.unlink()
+            print(f"removed  {path.name}")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Try STT and TTS (ADR-002)")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -75,11 +94,14 @@ def main(argv: list[str] | None = None) -> int:
     say_cmd.add_argument("--out", type=Path, default=Path("reply.wav"))
     stt_cmd = sub.add_parser("transcribe", help="Speech to text (Koyal) from a WAV file")
     stt_cmd.add_argument("wav", type=Path)
+    sub.add_parser("render-fixed", help="Record the fixed lines into app/voice/audio")
     opts = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")  # Malayalam on Windows consoles
     try:
         if opts.command == "say":
             say(opts.text, opts.out)
+        elif opts.command == "render-fixed":
+            render_fixed()
         else:
             transcribe(opts.wav)
     except (STTError, TTSError) as exc:

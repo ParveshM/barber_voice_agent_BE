@@ -23,6 +23,8 @@ ASK_CALLBACK = "ബാർബറോട് തിരിച്ചു വിളി�
 
 # Pipeline only (never shown to the LLM): first failed turn, then a second one in a row.
 SAY_AGAIN = "ക്ഷമിക്കണം, ശരിക്ക് കേട്ടില്ല. ഒന്നൂടെ പറയാമോ?"
+HOLD_ON = "ഒന്ന് നോക്കട്ടെ."  # the reply is taking long
+STILL_THERE = "ഹലോ, കേൾക്കുന്നുണ്ടോ?"  # the caller has gone quiet
 SYSTEM_TROUBLE = "ക്ഷമിക്കണം, ഇപ്പൊ ശരിയാവുന്നില്ല. ബാർബർ കുറച്ചു കഴിഞ്ഞ് തിരിച്ചു വിളിക്കും."
 SYSTEM_TROUBLE_HIDDEN_ID = "ക്ഷമിക്കണം, ഇപ്പൊ ശരിയാവുന്നില്ല. കുറച്ചു കഴിഞ്ഞ് ഒന്നൂടെ വിളിക്കാമോ?"
 

@@ -202,6 +202,14 @@ class Agent:
         self._record_fixed_reply(session, replies.SAY_AGAIN, [])
         return replies.SAY_AGAIN
 
+    def check_caller_is_there(self, session: CallSession) -> str:
+        """The caller went quiet. "ആ" to this line means "I can hear you", so it must not
+        confirm a booking or cancel read out before it."""
+        session.ctx.forget_all_lookups()
+        self._record_fixed_reply(session, replies.STILL_THERE, [])
+        session.ctx.last_turn_asked = False
+        return replies.STILL_THERE
+
     def _stopped(
         self, session: CallSession, records: list[ToolCallRecord], llm_ms: list[float]
     ) -> AgentTurn:

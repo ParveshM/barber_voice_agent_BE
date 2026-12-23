@@ -95,7 +95,7 @@ function onMessage(event) {
     for (const t of msg.tools) add("meta", `${t.name} ${JSON.stringify(t.args)} → ${JSON.stringify(t.result)}`);
     const t = msg.timing;
     add("meta", `reply ${t.reply_ms ?? "-"} ms (wait ${t.turn_wait_ms}, STT ${t.stt_ms}, LLM ${t.llm_ms}, tools ${t.tools_ms}, TTS ${t.tts_first_ms})`
-      + (t.interrupted ? " · interrupted" : "") + (msg.fallback ? " · FALLBACK" : ""));
+      + (t.interrupted ? " · interrupted" : "") + (t.filler ? " · filler" : "") + (msg.fallback ? " · FALLBACK" : ""));
   }
 }
 

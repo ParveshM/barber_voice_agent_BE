@@ -388,6 +388,69 @@ def test_talking_over_the_notice_does_not_cut_it(shop: Shop) -> None:
     assert timing[0] > 0.8
 
 
+def test_slow_agent_says_one_moment_first(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(processor_module, "FILLER_AFTER_SECONDS", 0.1)
+    llm = SlowLLM([say("ആ, തുറന്നിട്ടുണ്ട്.")])
+    llm.slow_step = 0
+
+    async def scenario(c: Caller) -> None:
+        await c.say("കട തുറന്നോ?")
+        await c.playing(replies.HOLD_ON)
+        llm.release.set()
+        await c.turns_done(1)
+
+    caller = run(shop, llm, scenario)
+    assert caller.tts.spoken == [replies.HOLD_ON, "ആ, തുറന്നിട്ടുണ്ട്."]
+    [timing] = caller.processor.timings.turns
+    assert timing.filler and not timing.interrupted
+
+
+def test_quiet_caller_is_checked_once_then_the_call_ends(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(processor_module, "QUIET_SECONDS", 0.3)
+
+    async def scenario(c: Caller) -> None:
+        c.processor.start_call()
+        await c.until(lambda: c.ended)
+
+    assert run(shop, FakeLLM([]), scenario).tts.spoken == [
+        replies.PRIVACY_NOTICE,
+        replies.GREETING,
+        replies.STILL_THERE,
+        replies.CLOSING,
+    ]
+
+
+def test_silence_is_still_noticed_after_an_ignored_noise(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(processor_module, "QUIET_SECONDS", 0.3)
+
+    async def scenario(c: Caller) -> None:
+        await c.say(None)
+        await c.playing(replies.STILL_THERE)
+
+    run(shop, FakeLLM([]), scenario)
+
+
+def test_yes_to_are_you_there_books_nothing(shop: Shop, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(processor_module, "QUIET_SECONDS", 0.5)
+    script = booking_script()
+    script[3:] = [say(READ_BACK)]
+
+    async def scenario(c: Caller) -> None:
+        await c.say("നാല് മണിക്ക് ഹെയർകട്ട്")
+        await c.playing(replies.STILL_THERE)
+        await c.until(lambda: not c.processor._one_at_a_time.locked())
+        await c.say("ആ")
+        await c.turns_done(2)
+
+    caller = run(shop, FakeLLM(script), scenario)
+    assert waiting(shop) == []
+    assert caller.ended == []
+
+
 @pytest.mark.parametrize(
     ("played", "complete", "expected"), [(1.75, True, False), (1.85, True, True), (9, False, False)]
 )

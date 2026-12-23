@@ -29,11 +29,12 @@ def _voice_services(settings: Settings, queue_service: QueueService) -> "VoiceSe
     from app.voice.agent import create_agent
     from app.voice.pipeline.call import VoiceServices
     from app.voice.speech.factory import build_stt, build_tts
+    from app.voice.speech.recorded import RecordedLines
 
     return VoiceServices(
         agent=create_agent(settings, queue_service),
         stt=build_stt(settings),
-        tts=build_tts(settings),
+        tts=RecordedLines(build_tts(settings), voice=settings.tts_voice),
     )
 
 
