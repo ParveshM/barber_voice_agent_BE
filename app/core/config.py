@@ -27,6 +27,14 @@ class Settings(BaseSettings):
     # The Gemini API rejects deadlines under 10 s. The voice pipeline (M4) needs its own,
     # shorter "too slow" limit for callers.
     llm_timeout_seconds: float = Field(default=10.0, ge=10)
+    # Speech (ADR-002). STT runs locally; TTS uses Google Cloud with Application Default
+    # Credentials (GOOGLE_APPLICATION_CREDENTIALS is read by Google's library, not here).
+    stt_provider: Literal["koyal"] = "koyal"
+    stt_model: str = "adalat-ai/koyal-ml-120m-1.0-onnx"
+    tts_provider: Literal["gcloud"] = "gcloud"
+    tts_voice: str = "ml-IN-Chirp3-HD-Kore"
+    tts_timeout_seconds: float = Field(default=5.0, gt=0)
+    google_cloud_project: str = ""
 
     @property
     def docs_enabled(self) -> bool:

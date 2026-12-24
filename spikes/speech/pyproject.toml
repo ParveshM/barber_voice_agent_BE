@@ -1,0 +1,65 @@
+[project]
+name = "speech-spike"
+version = "0.0.0"
+description = "Phase 1 spike: local Malayalam STT and TTS on CPU (throwaway, not part of the app)"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "av>=14",          # decodes phone recordings (bundles ffmpeg)
+    "numpy>=1.26",
+    "soundfile>=0.12",
+    "jiwer>=3.0",
+    "huggingface-hub>=0.26",
+]
+
+# Groups pin conflicting libraries, so install one at a time:
+#   uv sync --project spikes/speech --group stt
+#   uv sync --project spikes/speech --group parler
+#   uv sync --project spikes/speech --group indicf5
+[dependency-groups]
+stt = [
+    "torch>=2.4,<2.9",  # IndicConformer's remote code calls torch.jit.load, gone in newer torch
+    "torchaudio>=2.4,<2.9",  # must match torch
+    "transformers>=4.45",
+    "onnxruntime>=1.20",
+    "onnx>=1.17",
+    "onnx-asr[cpu,hub]>=0.6",
+]
+parler = [
+    "torch>=2.4,<2.9",  # dac (Parler's codec) needs torch.jit.script, gone in newer torch
+    "torchaudio>=2.4,<2.9",  # must match torch
+    "parler-tts @ git+https://github.com/huggingface/parler-tts.git",
+    "sentencepiece<0.2.1",  # 0.2.1+ needs protobuf 5, but descript-audiotools keeps protobuf 4
+]
+indicf5 = [
+    "torch>=2.4,<2.9",
+    "torchaudio>=2.4,<2.9",
+    "f5-tts @ git+https://github.com/ai4bharat/IndicF5.git",
+    "pyarrow<20",  # f5-tts keeps numpy 1.26; newer pyarrow needs numpy 2
+]
+indictts = [
+    "torch>=2.4,<2.9",
+    "torchaudio>=2.4,<2.9",
+    # Maintained Coqui fork (same `TTS` import); PyPI TTS 0.22 needs a C++ compiler on Windows.
+    "coqui-tts>=0.24",
+]
+gemini = [
+    "google-genai>=3.12",
+]
+gcloud = [
+    "google-cloud-texttospeech>=2.20",
+]
+
+[tool.uv]
+package = false
+conflicts = [
+    [{ group = "stt" }, { group = "parler" }, { group = "indicf5" }, { group = "indictts" }, { group = "gemini" }, { group = "gcloud" }],
+]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchaudio = { index = "pytorch-cpu" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

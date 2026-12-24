@@ -27,7 +27,7 @@ Every caller turn is a **speech-to-text transcript in Malayalam script**, possib
    > *(Hello, this is the barber shop's AI assistant. An AI is taking this call.)*
 
    Final wording about recording and transcripts depends on [ADR-006](adr/README.md) (not decided); update this line when it is.
-   Note: "AI" stays in English letters here only because it is fixed audio, not an LLM reply; TTS must be checked on it in M4.
+   Note: "AI" stays in English letters here only because it is a fixed line, not an LLM reply. The notice always plays to the end, even if the caller talks over it.
 
 2. **Greeting / first question:**
    > എന്താ വേണ്ടത്? *(How can I help?)*
@@ -51,7 +51,19 @@ The never-do list lives in CLAUDE.md section 9 and is not copied here. The rules
 7. **Hidden caller ID.** Answer status and wait questions. Booking, cancel, my-booking and callbacks are impossible (no number): fixed hidden-number reply.
 8. **One request at a time.** Finish or drop the current request before starting the next.
 9. **Fallback (pipeline, not the LLM).** If the LLM fails a turn (error, timeout, empty reply, tool-loop cap), the pipeline plays the fixed say-again reply and the next caller turn goes to the LLM again; no callback yet. A second failed turn in a row creates a callback (if caller ID is known) and plays the system-trouble reply. A working turn resets the count. The caller is never left in silence. Known gap: a caller who hangs up after the first failure gets no callback (M6 can add one on call end).
+   On voice calls, STT and TTS failures count together with LLM failures under the same rule, and the call ends after the second one.
 10. **Only what the caller needs.** Replies never mention the queue, tools, the system, the calendar or rules; nothing more, nothing less.
+
+11. **Interruptions (voice calls).** The caller can talk over any reply except the privacy notice.
+    - A reply counts as heard only if at least 80% of it was played. A read-back that was not heard cannot be confirmed: the code forgets that lookup, so a "ശരി" gets a new read-back, not a booking or cancel.
+    - If the caller keeps talking after a "ശരി", nothing that is not yet written gets written; a write already running finishes. If the caller hangs up right after a clear yes, the booking is still made.
+    - The LLM sees `[the caller did not hear your last reply]` before the caller's next words (system prompt rule 13).
+    - If a noise cut the agent off and no words follow, the caller hears the say-again line. That is not a failure.
+
+    - **Slow reply:** after 2.5 s of thinking the caller hears "ഒന്ന് നോക്കട്ടെ.", at most twice in a turn.
+    - **Silence:** after 10 s without speech the caller hears "ഹലോ, കേൾക്കുന്നുണ്ടോ?"; after 10 s more, the closing line, and the call ends. An "ആ" to that question means "I can hear you": it never confirms an earlier read-back, which must be looked up and read out again.
+    - **Fixed lines** play from recordings in `app/voice/audio/`, so they work even when Google's voice service or the internet is down.
+12. **Services.** "What services do you have?" and "do you do X?" are answered from the service list loaded from the database at the start of the call: names only, no prices. Something not in the list: say it is not done here and name what is. A style that may be a kind of haircut (buzz cut): name the services and ask which one, never guess. (Added 2026-12-23 after a spoken test call, where these got the out-of-scope reply.)
 
 ## 4. Tool contract
 
@@ -420,6 +432,25 @@ Format: **C** = caller (STT transcript), **A** = agent. `→ tool(args)` is the 
   - `← {created: true}`
 - **A:** *(fixed callback-created reply)*
 - **Must not:** block this callback (the caller asked for it).
+
+### 6.8 Services
+
+**SV-1: what services are there, then a price**
+
+- C: എന്തൊക്കെ സർവീസ് ഉണ്ട്?
+- A: ഹെയർകട്ട്, ഷേവ്, ഹെയർകട്ടും ഷേവും ഒരുമിച്ച് ഉണ്ട്. ഏതാ വേണ്ടത്?
+- C: ഷേവിന് എത്ര രൂപയാ?
+- A: ക്ഷമിക്കണം, അതിന് എനിക്ക് സഹായിക്കാൻ പറ്റില്ല.
+
+**SV-2 (goes wrong): a service the shop does not have**
+
+- C: സ്ട്രൈറ്റനിങ്ങ് ചെയ്യാൻ പറ്റുമോ?
+- A: അത് ഇവിടെ ഇല്ല. ഹെയർകട്ട്, ഷേവ് ഉണ്ട്.
+
+**SV-3: a style of haircut** (never turned away, never guessed)
+
+- C: ബസ് കട്ട് ചെയ്യാൻ പറ്റോ?
+- A: ഹെയർകട്ട്, ഷേവ് ഉണ്ട്. ഏതാ വേണ്ടത്?
 
 ## 7. From dialogues to evals (M3)
 

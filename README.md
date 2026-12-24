@@ -1,115 +1,149 @@
-# Barber AI Receptionist (backend)
+# Barber AI Receptionist
 
-One FastAPI app (modular monolith) for a Malayalam voice receptionist that answers calls for a small barber shop. See `CLAUDE.md` for architecture, scope and rules.
+A Malayalam voice agent that answers customers of a small barber shop in Kerala. It says whether the shop is open and how long the wait is, and it books, looks up and cancels appointments, all in spoken Malayalam mixed with everyday English words like "booking" and "haircut".
+
+**Status:** working prototype, tested with live voice calls in the browser. It has not taken real phone calls or been used by a shop. See [Limits](#limits).
+
+This repo is the backend: the voice agent, the booking system and its REST API.
+
+## Example
+
+| | Malayalam | English |
+| --- | --- | --- |
+| **Caller** | ഇന്ന് വൈകുന്നേരം നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഒരു ഹെയർകട്ട് വേണം. | I want a haircut with Suresh at four this evening. |
+| **AI** | ഇന്ന് വൈകുന്നേരം നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഹെയർകട്ട്, ബുക്ക് ചെയ്യട്ടെ? | Haircut with Suresh at four this evening. Shall I book it? |
+| **Caller** | ആ, ശരി. | Yes, okay. |
+| **AI** | ബുക്ക് ആയി. വൈകുന്നേരം നാല് മണിക്ക് വന്നോളൂ. | It's booked. Come at four this evening. |
+
+Taken from the evaluation suite. Names are made up.
+
+## How it works
+
+```mermaid
+flowchart LR
+    caller([Caller in browser]) <-->|audio| pipeline[Pipecat pipeline<br/>turns and interruptions]
+    pipeline --> stt[Koyal<br/>speech to text, local]
+    stt --> agent[Agent<br/>Gemini + tools]
+    agent --> tts[Google Cloud<br/>text to speech]
+    tts --> pipeline
+    agent -->|tool calls| service[Queue service]
+    app([Barber app]) -->|REST API| service
+    service --> db[(SQLite)]
+```
+
+It is one FastAPI app with two main modules. `app/voice` runs the conversation and `app/queue` owns the bookings. The voice module can only reach bookings through the queue service, so callers and the barber always see the same data.
+
+### Design choices
+
+- **Facts come from the backend.** The model is instructed to state only times, waits and bookings returned by a tool, and the evals check for wrong ones.
+- **No booking without a yes.** Code refuses to save a booking unless the same slot was read back in an earlier turn. If the caller talked over the read-back, a "yes" does not count and it is read again.
+- **The caller's number never comes from the AI.** It comes from the call itself. No tool accepts it, and the caller ID is never sent to the model.
+- **No double bookings.** Every write runs in a serialized SQLite transaction, so two people cannot take the same slot.
+- **Never silence.** If the AI or a speech service fails, the caller is asked to repeat. A second failure in a row saves a callback for the barber and ends the call politely. These lines are recordings, so they play even when text-to-speech is down.
+- **Long waits and quiet callers.** The agent says "one moment" when thinking takes over 2.5 seconds. After 10 seconds of silence it checks the caller is there, and after 10 more it hangs up.
+
+The reasoning behind the main choices is in the [decision records](docs/adr/README.md).
+
+## Results
+
+| Check | Result |
+| --- | --- |
+| Automated tests | 193 passing |
+| Evaluation: 40 scripted Malayalam conversations against the live model | No wrong bookings; every case that finished passed |
+| Speech to text (1.5 s of audio, laptop CPU) | About 0.1 s |
+| Text to speech, first sound | About 0.25 s |
+| Agent reply time in the full evaluation, before speech is added | Typical 2.5 s, slowest 1 in 20: 9.5 s |
+
+In the full evaluation run, 8 of the 40 conversations stopped early because calls to Gemini's free tier failed. All 8 passed when rerun.
+
+## Limits
+
+- **Slow replies:** some take 5–10 s, almost all of it waiting for Gemini's free tier. The targets are 3 s typical and 5 s for the slowest 1 in 20; the second is not met.
+- **No phone line yet:** a phone trial is planned but [paused](docs/adr/001-phone-line.md). Calls run in the browser.
+- **Speech accuracy is not measured** across different speakers or on phone-quality audio.
+- **One call at a time.**
+- **Prices are not answered** on calls, by design for now.
+
+## Tech stack
+
+Python 3.13, FastAPI, Pydantic, SQLAlchemy, Alembic, SQLite, Pipecat, Gemini API, Koyal speech-to-text (ONNX), Google Cloud Text-to-Speech, pytest, ruff, uv, GitHub Actions.
+
+## Run it
+
+You need Python 3.13 and [uv](https://docs.astral.sh/uv/).
+
+```bash
+uv sync
+cp .env.example .env                      # required; edit it to add your own keys
+uv run alembic upgrade head               # create the database
+uv run python -m app.queue.seed           # add fake shop data
+uv run uvicorn app.main:app
+```
+
+The API docs are at http://localhost:8000/docs. The bookings API works without any keys.
+
+### Talk to the agent
+
+This needs:
+
+- a Gemini API key in `.env` as `LLM_API_KEY`
+- a Google Cloud project with the Text-to-Speech API turned on, and the [Google Cloud CLI](https://cloud.google.com/sdk/docs/install):
+
+```bash
+gcloud auth application-default login
+gcloud auth application-default set-quota-project <your-project-id>
+```
+
+Then open http://localhost:8000/test-call in Chrome with headphones on, press **Call** and allow the microphone. The first call takes longer while the speech model (about 120 MB) downloads and loads. The page shows what was heard, the tools used and the delay of each step.
+
+### Chat by typing
+
+This needs only the Gemini key:
+
+```bash
+uv run python -m app.voice.chat --caller +910000000001
+```
+
+Add `--transcript chats/test.md` to save a readable copy, since many terminals draw Malayalam badly.
+
+### Docker
+
+The bookings API can run in a container. Voice calls are not set up there yet, because the container has no Google Cloud login.
+
+```bash
+docker compose build
+docker compose run --rm app alembic upgrade head
+docker compose up
+```
+
+## Tests and evaluation
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run pytest
+uv run python -m evals.run                # live model; add --only BK-1 for one case
+```
+
+Each evaluation case is a scripted conversation on a fresh fake shop. The run fails on any wrong booking, on poor tool accuracy, or when replies are too slow. Lint, tests and the Docker build run on every pull request.
+
+After changing a fixed line in `app/voice/replies.py`, record it again with `uv run python -m app.voice.speech.cli render-fixed`. A test fails until you do.
+
+## Project layout
 
 ```
 app/
-  main.py     app factory
-  core/       config, logging, health
-  queue/      queue module (only part that touches the database)
-  voice/      voice agent module (calls app.queue.service only)
-tests/        mirrors app/
+  core/     settings, login, logging, health
+  queue/    bookings: rules, database, REST API
+  voice/    agent, tools, speech, call pipeline
+evals/      scripted conversations and the runner
+tests/      mirrors app/
+docs/       decision records, data model, API contract, conversation design
 ```
 
-## Prerequisites
+More detail: [data model](docs/data-model.md), [API contract](docs/api/openapi.yaml), [conversation design](docs/conversation-design.md).
 
-- Python 3.13
-- [uv](https://docs.astral.sh/uv/) (installs dependencies and runs commands)
-- Docker Desktop (only for running in a container)
+## Credits
 
-## Run locally (no Docker)
-
-```
-uv sync                                   # create .venv and install everything
-cp .env.example .env                      # optional: local settings
-uv run uvicorn app.main:app --reload      # start the app, reloads on code changes
-```
-
-Check it: `curl http://localhost:8000/health` or open http://localhost:8000/docs
-
-## Talk to the agent by typing (M3)
-
-Needs `LLM_API_KEY` in your env file (Gemini free tier, see `docs/adr/003-llm.md`) and a local database with fake data:
-
-```
-uv run alembic upgrade head                               # create/upgrade the local database
-uv run python -m app.queue.seed                           # add fake shop data (never in production)
-uv run python -m app.voice.chat --caller +910000000001    # chat as a fake caller
-uv run python -m app.voice.chat --hidden                  # chat with a hidden caller ID
-```
-
-Type in Malayalam; each turn prints the tool calls and the delay. Type `exit` to hang up. The chat is disabled when `APP_ENV=production`.
-
-Terminals draw Malayalam badly (letters overlap). Add `--transcript chats/test1.md` to also write each turn to a UTF-8 markdown file, and open it in VS Code (Markdown preview: Ctrl+Shift+V) next to the terminal. `chats/` is gitignored.
-
-## Conversation evals (M3)
-
-```bash
-uv run python -m evals.run                        # all cases in evals/cases (real Gemini; ~120 model calls)
-uv run python -m evals.run --only BK-1 --verbose  # one case, every turn printed
-uv run python -m evals.run --only BK,OS --repeat 2
-```
-
-Each case is a scripted Malayalam conversation run on its own fresh fake shop. The run fails on any wrong booking or safety failure, right tools or arguments under 90%, or reply delay over p50 3 s / p95 5 s. The full report (Malayalam) is written to `evals/reports/` (gitignored); open it in VS Code preview. Rerun after every prompt or model change.
-
-## Run with Docker
-
-Docker packages the app with its Python and libraries into an **image**, and runs it as a **container**. `docker-compose.yml` describes the containers to run (just `app` for now).
-
-```
-docker compose up --build      # build the image and start the container (Ctrl+C to stop)
-docker compose up -d --build   # same, but in the background
-docker compose ps              # list containers; "healthy" means /health answers
-docker compose logs -f app     # follow the app's logs
-docker compose down            # stop and remove the container
-```
-
-The app is then at http://localhost:8000.
-
-## Checks
-
-```
-uv run ruff check .            # lint
-uv run ruff format .           # format (use --check to only verify)
-uv run pytest                  # tests
-```
-
-## Contributing
-
-### Pre-commit hooks (once per clone)
-
-```
-uv run pre-commit install           # run checks automatically on every `git commit`
-uv run pre-commit run --all-files   # run them by hand on the whole repo
-```
-
-On each commit, the hooks run ruff (lint + format) and basic file checks (whitespace, YAML/TOML, merge markers, large files, private keys). If a hook fixes a file, the commit stops: `git add` the fixed files and commit again.
-
-### CI (GitHub Actions)
-
-`.github/workflows/ci.yml` runs on every pull request to `main` and every push to `main`. Nothing to set up on GitHub: pushing the file turns it on.
-
-| Job | What it does |
-| --- | --- |
-| `checks` | `uv sync --locked`, ruff lint, ruff format check, pytest |
-| `docker-build` | Builds the Docker image (does not push it anywhere) |
-
-### Protect `main` (one time, on github.com)
-
-1. Repo → **Settings** → **Branches** → **Add branch ruleset** (or **Add classic branch protection rule**), branch `main`.
-2. Turn on **Require a pull request before merging**.
-3. Turn on **Require status checks to pass**, then add `checks` and `docker-build` (they appear in the list after CI has run once).
-4. Keep **Block force pushes** on. Save.
-
-Commits use Conventional Commits: `feat:`, `fix:`, `docs:`, `test:`, `chore:`, `refactor:`.
-
-## Configuration
-
-Settings come from environment variables or a local `.env` file (never committed). See `.env.example` for the names.
-
-| Variable | Values | Default |
-| --- | --- | --- |
-| `APP_ENV` | `local`, `staging`, `production` | `local` |
-| `LOG_LEVEL` | `DEBUG`, `INFO`, `WARNING`, `ERROR` | `INFO` |
-
-In `production`, `/docs` and `/openapi.json` are turned off.
+- Speech-to-text uses [Koyal Malayalam 120M](https://huggingface.co/adalat-ai/koyal-ml-120m-1.0-onnx) by Adalat AI, licensed [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). Its encoder is initialised from AI4Bharat's MIT-licensed MahaDhwani pretrained Conformer. See the model card for its references.
+- Text-to-speech uses Google Cloud Text-to-Speech (Chirp 3 HD), and the agent uses the Gemini API. See [ADR-002](docs/adr/002-speech.md) and [ADR-003](docs/adr/003-llm.md).

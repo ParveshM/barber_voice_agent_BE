@@ -334,3 +334,65 @@ def test_read_back_with_a_tool_is_not_a_re_ask(shop: Shop) -> None:
     session, _ = agent.start_call(caller_phone=CALLER)
     agent.handle_turn(session, "നാല് മണിക്ക് സുരേഷിന്റെ അടുത്ത് ഹെയർകട്ട്")
     assert session.ctx.last_turn_asked is False
+
+
+def test_stop_before_the_write_books_nothing_and_keeps_the_read_back_valid(shop: Shop) -> None:
+    llm = FakeLLM(
+        [
+            call("check_availability", **SLOT),
+            say("ബുക്ക് ചെയ്യട്ടെ?"),
+            call("book_slot", **SLOT),
+            call("book_slot", **SLOT),
+            say("ബുക്ക് ആയി."),
+        ]
+    )
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    agent.handle_turn(session, "നാല് മണിക്ക് ഹെയർകട്ട്")
+    checks = iter([False, True, True])
+    stopped = agent.handle_turn(session, "ശരി", should_stop=lambda: next(checks))
+    assert stopped.stopped and stopped.reply == ""
+    assert stopped.tool_calls[0].result == {"error": "caller_interrupted"}
+    assert _waiting(shop) == []
+    # The read-back was heard in full, so the rest of the yes may still confirm it.
+    agent.handle_turn(session, "ചെയ്തോ")
+    assert len(_waiting(shop)) == 1
+
+
+def test_unheard_cancel_read_back_cannot_be_confirmed(shop: Shop) -> None:
+    llm = FakeLLM(
+        [
+            call("check_availability", **SLOT),
+            say("ബുക്ക് ചെയ്യട്ടെ?"),
+            call("book_slot", **SLOT),
+            say("ബുക്ക് ആയി."),
+            call("get_my_booking"),
+            say("ക്യാൻസൽ ചെയ്യട്ടെ?"),
+            call("cancel_my_booking"),
+            say("ക്യാൻസൽ ചെയ്യട്ടെ?"),
+        ]
+    )
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    for text in ("നാലിന് ഹെയർകട്ട്", "ശരി", "ക്യാൻസൽ ചെയ്യണം"):
+        agent.handle_turn(session, text)
+    agent.reply_not_heard(session)
+    turn = agent.handle_turn(session, "ശരി")
+    assert turn.tool_calls[0].result["error"] == "not_confirmed"
+    assert len(_waiting(shop)) == 1
+
+
+def test_no_new_model_call_after_the_time_limit(shop: Shop) -> None:
+    llm = FakeLLM([say("ആ")])
+    agent = _agent(shop, llm)
+    session, _ = agent.start_call(caller_phone=CALLER)
+    turn = agent.handle_turn(session, "ഹലോ", max_seconds=-1)
+    assert turn.fallback and not turn.end_call and llm.seen_histories == []
+
+
+def test_llm_and_speech_failures_count_together(shop: Shop) -> None:
+    agent = _agent(shop, FakeLLM([LLMError("x")]))
+    session, _ = agent.start_call(caller_phone=CALLER)
+    assert not agent.handle_turn(session, "ഹലോ").end_call
+    second = agent.speech_failed(session)
+    assert second.end_call and second.reply == replies.SYSTEM_TROUBLE

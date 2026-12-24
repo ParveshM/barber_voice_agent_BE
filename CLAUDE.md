@@ -265,7 +265,7 @@ Decided by ADRs (check `docs/adr/` first; if undecided, ask — do not assume):
 | ADR | Decision | Options |
 | --- | --- | --- |
 | 001 | Phone line | 4G modem + Asterisk, or a paid provider |
-| 002 | STT / TTS | AI4Bharat local models, or Sarvam |
+| 002 | STT / TTS | **Accepted: Koyal STT (local) + Google Cloud TTS `ml-IN-Chirp3-HD-Kore`** (see [docs/adr/002-speech.md](docs/adr/002-speech.md)) |
 | 003 | LLM | **Accepted: Gemini API free tier, `gemini-3.5-flash-lite`** (see [docs/adr/003-llm.md](docs/adr/003-llm.md)) |
 | 004 | Database | **Accepted: SQLite** (see [docs/adr/004-database.md](docs/adr/004-database.md)) |
 | 005 | Hosting | Small computer at the shop, or cloud + shop box |
@@ -391,6 +391,7 @@ Supported intents:
 - cancel
 - my booking
 - talk to barber (creates a callback)
+- services (which services the shop has, from the database list; names only, prices are still out of scope)
 - out of scope (short polite reply saying only what the caller needs; no callback unless the caller asks)
 
 Write 3 sample Malayalam dialogues per intent in `docs/`, including one where something goes wrong. Each becomes eval cases.
@@ -583,7 +584,7 @@ Callers hear a short privacy notice at the start of each call.
 
 ## Environment variables
 
-Canonical list lives in `.env.example` (names and placeholders only). Real `.env` files are never read, printed or committed; a global hook blocks access to them. Final names depend on ADRs 002–004; update this table when they are decided.
+Canonical list lives in `.env.example` (names and placeholders only). Real `.env` files are never read, printed or committed; a global hook blocks access to them. Final names depend on ADRs 002–004 (all accepted); update this table when they are decided.
 
 | Variable | Purpose |
 | --- | --- |
@@ -594,7 +595,10 @@ Canonical list lives in `.env.example` (names and placeholders only). Real `.env
 | `AUTH_SECRET` | Optional HMAC signing secret for session tokens (ephemeral if unset) |
 | `LLM_PROVIDER` / `LLM_MODEL` / `LLM_API_KEY` | Agent model per ADR-003: `gemini` / `gemini-3.5-flash-lite` / Gemini API key (secret) |
 | `LLM_TIMEOUT_SECONDS` | Seconds before an LLM call fails over to a callback (default and Gemini minimum: 10) |
-| `STT_PROVIDER` / `TTS_PROVIDER` / provider keys | Speech providers (per ADR-002) |
+| `STT_PROVIDER` / `STT_MODEL` | Speech-to-text per ADR-002: `koyal` / `adalat-ai/koyal-ml-120m-1.0-onnx` (local) |
+| `TTS_PROVIDER` / `TTS_VOICE` | Text-to-speech per ADR-002: `gcloud` / `ml-IN-Chirp3-HD-Kore` |
+| `GOOGLE_CLOUD_PROJECT` | Google Cloud project for TTS (not secret) |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path to the TTS service-account key file (production; secret file, never in git; locally use `gcloud auth application-default login`) |
 | `ASTERISK_*` | Telephony bridge settings |
 | `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` | Alerts |
 | `CALL_LOG_RETENTION_DAYS` | Default 30 |

@@ -23,6 +23,7 @@ data/
 *.sqlite3
 recordings/
 *.wav
+!app/voice/audio/*.wav
 
 # Local Claude / tool settings
 .claude/settings.local.json
@@ -42,3 +43,10 @@ chats/
 
 # Eval reports (fake data, but regenerated every run)
 evals/reports/
+
+# Speech spike: recordings, outputs and its own venv (never committed)
+spikes/speech/audio/
+spikes/speech/results/
+spikes/speech/.venv/
+spikes/speech/models/
+spikes/speech/uv.lock

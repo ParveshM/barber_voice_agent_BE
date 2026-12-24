@@ -65,3 +65,23 @@
         cancel_my_booking: {cancelled: true, date: 5, time: "10:00"}
   final_bookings:
     - {service: Haircut, barber: Suresh, day: 0, time: "16:00"}
+
+- id: CN-5
+  intent: cancel
+  title: read-back cut off, so a yes does not cancel yet
+  setup:
+    bookings:
+      - {barber: Suresh, service: Haircut, time: "16:00"}
+  turns:
+    - say: എന്റെ ബുക്കിംഗ് ക്യാൻസൽ ചെയ്യണം.
+      tools: [get_my_booking]
+      heard: false
+    - say: ശരി.
+      tools: [get_my_booking]
+      reply_has: [ക്യാൻസൽ ചെയ്യട്ടെ]
+    - say: ആ, ചെയ്തോ.
+      tools: [cancel_my_booking]
+      allow: [get_my_booking]
+      results:
+        cancel_my_booking: {cancelled: true, date: 0, time: "16:00"}
+  final_bookings: []

@@ -5,6 +5,10 @@ past the tool-call cap, the caller always gets a fixed reply. The first failed t
 caller to say it again and gives the LLM another go; only a second failed turn in a row
 creates a callback (when caller ID is known). Otherwise callbacks come only from the LLM's
 create_callback tool, when the caller asks for one.
+
+Voice calls add interruptions. A turn can be stopped before it writes anything
+(`should_stop`), and a reply the caller did not hear is reported with `reply_not_heard`, so
+a "yes" never confirms a read-back nobody heard.
 """
 
 from __future__ import annotations
@@ -34,6 +38,10 @@ CALLBACK_PROMISE = "തിരിച്ചു വിളിക്കും"
 # runs only when the caller's text has one of these; otherwise the caller is offered one.
 CALLBACK_REQUEST_WORDS = ("വിളി", "സംസാരിക്ക", "ബാർബർ", "ചേട്ടനോട്", "കോൾ", "call")
 CALLBACK_BLOCKED = "offer_callback_first"
+# Result of a tool call skipped because the caller started talking again.
+CALLER_INTERRUPTED = "caller_interrupted"
+# Put before the caller's next words when the last reply was cut off (see prompt rule 13).
+CUT_OFF_NOTE = "[the caller did not hear your last reply]"
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,8 @@ class AgentTurn:
     tool_calls: list[ToolCallRecord]
     llm_latency_ms: list[float]
     fallback: bool = False
+    stopped: bool = False  # the caller kept talking: no reply, nothing to say
+    end_call: bool = False  # second failure in a row: hang up after the reply
 
     @property
     def total_latency_ms(self) -> float:
@@ -97,13 +107,33 @@ class Agent:
         logger.info("call=%s started caller_id=%s", ctx.call_id, caller_phone is not None)
         return CallSession(ctx=ctx, system_prompt=prompt), replies.GREETING
 
-    def handle_turn(self, session: CallSession, text: str) -> AgentTurn:
+    def handle_turn(
+        self,
+        session: CallSession,
+        text: str,
+        *,
+        should_stop: Callable[[], bool] = lambda: False,
+        max_seconds: float | None = None,
+    ) -> AgentTurn:
+        """Answer one caller turn.
+
+        `should_stop` is checked before every model call and tool call; once true, nothing
+        more is looked up or written. A tool already running finishes. After `max_seconds`
+        no new model call starts and the fallback reply is given.
+        """
+        started = time.perf_counter()
         session.ctx.turn += 1
-        session.history.append(Message(role="user", text=text))
+        heard_text = f"{CUT_OFF_NOTE} {text}" if session.ctx.reply_cut_off else text
+        session.ctx.reply_cut_off = False
+        session.history.append(Message(role="user", text=heard_text))
         records: list[ToolCallRecord] = []
         llm_ms: list[float] = []
 
         for _ in range(self._max_model_calls):
+            if should_stop():
+                return self._stopped(session, records, llm_ms)
+            if max_seconds is not None and time.perf_counter() - started > max_seconds:
+                return self._fallback(session, records, llm_ms, "too_slow")
             try:
                 result = self._llm.generate(
                     session.system_prompt, session.history, self._tools.specs
@@ -126,6 +156,7 @@ class Agent:
                     return self._fallback(session, records, llm_ms, "empty_reply")
                 session.ctx.failed_turns = 0
                 reply, outcome = self._guard_reply(session, result.text, records)
+                reply = replies.speakable(reply)
                 session.ctx.last_reply = reply
                 session.ctx.last_turn_asked = _asked_question(reply, records)
                 turn = AgentTurn(reply=reply, tool_calls=records, llm_latency_ms=llm_ms)
@@ -135,8 +166,10 @@ class Agent:
             tool_results: list[ToolResult] = []
             for call in result.tool_calls:
                 start = time.perf_counter()
-                if call.name == "create_callback" and _unasked_callback(session.ctx, text):
-                    data: ToolResultData = {"error": CALLBACK_BLOCKED}
+                if should_stop():
+                    data: ToolResultData = {"error": CALLER_INTERRUPTED}
+                elif call.name == "create_callback" and _unasked_callback(session.ctx, text):
+                    data = {"error": CALLBACK_BLOCKED}
                 else:
                     data = self._tools.run(session.ctx, call)
                 elapsed = (time.perf_counter() - start) * 1000
@@ -145,6 +178,45 @@ class Agent:
             session.history.append(Message(role="tool", tool_results=tool_results))
 
         return self._fallback(session, records, llm_ms, "tool_loop_cap")
+
+    def reply_not_heard(self, session: CallSession) -> None:
+        """The caller cut the last reply off. It cannot be the read-back a yes confirms, nor
+        the question the caller is answering; the LLM is told with the next caller turn."""
+        ctx = session.ctx
+        ctx.forget_lookups_of_this_turn()
+        ctx.last_reply = ""
+        ctx.last_turn_asked = False
+        ctx.reply_cut_off = True
+
+    def reply_spoken(self, session: CallSession) -> None:
+        """Speech works again: STT/TTS failures are counted from zero."""
+        session.ctx.speech_failures = 0
+
+    def speech_failed(self, session: CallSession) -> AgentTurn:
+        """STT or TTS failed. Same two-step rule as an LLM failure, counted together."""
+        session.ctx.speech_failures += 1
+        return self._two_step_fallback(session, [], [], "speech_error")
+
+    def say_again(self, session: CallSession) -> str:
+        """Ask the caller to repeat after a noise cut the agent off. Not a failure."""
+        self._record_fixed_reply(session, replies.SAY_AGAIN, [])
+        return replies.SAY_AGAIN
+
+    def check_caller_is_there(self, session: CallSession) -> str:
+        """The caller went quiet. "ആ" to this line means "I can hear you", so it must not
+        confirm a booking or cancel read out before it."""
+        session.ctx.forget_all_lookups()
+        self._record_fixed_reply(session, replies.STILL_THERE, [])
+        session.ctx.last_turn_asked = False
+        return replies.STILL_THERE
+
+    def _stopped(
+        self, session: CallSession, records: list[ToolCallRecord], llm_ms: list[float]
+    ) -> AgentTurn:
+        session.ctx.forget_lookups_of_this_turn()
+        turn = AgentTurn(reply="", tool_calls=records, llm_latency_ms=llm_ms, stopped=True)
+        self._log_turn(session, turn, "stopped (caller kept talking)")
+        return turn
 
     @staticmethod
     def _guard_reply(
@@ -188,21 +260,43 @@ class Agent:
         llm_ms: list[float],
         reason: str,
     ) -> AgentTurn:
+        session.ctx.failed_turns += 1
+        return self._two_step_fallback(session, records, llm_ms, reason)
+
+    def _two_step_fallback(
+        self,
+        session: CallSession,
+        records: list[ToolCallRecord],
+        llm_ms: list[float],
+        reason: str,
+    ) -> AgentTurn:
         ctx = session.ctx
-        ctx.failed_turns += 1
-        if ctx.failed_turns == 1:
+        first = ctx.failed_turns + ctx.speech_failures == 1
+        if first:
             reply, outcome = replies.SAY_AGAIN, f"fallback ({reason}) say_again"
         else:
             created = self._create_fallback_callback(ctx)
             reply = replies.SYSTEM_TROUBLE if created else replies.SYSTEM_TROUBLE_HIDDEN_ID
             outcome = f"fallback ({reason}) callback={created}"
-            ctx.failed_turns = 0
-        session.history.append(Message(role="model", text=reply))
-        ctx.last_reply = reply
-        ctx.last_turn_asked = _asked_question(reply, records)
-        turn = AgentTurn(reply=reply, tool_calls=records, llm_latency_ms=llm_ms, fallback=True)
+            ctx.failed_turns = ctx.speech_failures = 0
+        self._record_fixed_reply(session, reply, records)
+        turn = AgentTurn(
+            reply=reply,
+            tool_calls=records,
+            llm_latency_ms=llm_ms,
+            fallback=True,
+            end_call=not first,
+        )
         self._log_turn(session, turn, outcome)
         return turn
+
+    @staticmethod
+    def _record_fixed_reply(
+        session: CallSession, reply: str, records: list[ToolCallRecord]
+    ) -> None:
+        session.history.append(Message(role="model", text=reply))
+        session.ctx.last_reply = reply
+        session.ctx.last_turn_asked = _asked_question(reply, records)
 
     def _create_fallback_callback(self, ctx: CallContext) -> bool:
         try:

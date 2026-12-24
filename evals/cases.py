@@ -45,7 +45,14 @@ FIXED_REPLY_NAMES = frozenset(
     }
 )
 Intent = Literal[
-    "status", "wait_time", "book", "cancel", "my_booking", "talk_to_barber", "out_of_scope"
+    "status",
+    "wait_time",
+    "book",
+    "cancel",
+    "my_booking",
+    "talk_to_barber",
+    "services",
+    "out_of_scope",
 ]
 ResultValue = str | int | bool
 
@@ -92,6 +99,8 @@ class Turn(_Strict):
     reply_has: list[str] = Field(default_factory=list)
     reply_fixed: str | None = None
     reply_not_fixed: list[str] = Field(default_factory=list)
+    # False: the caller talks over the reply to this line and does not hear it.
+    heard: bool = True
 
 
 class FinalBooking(_Strict):
